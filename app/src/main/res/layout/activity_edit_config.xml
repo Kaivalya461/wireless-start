@@ -70,15 +70,41 @@
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
+    <!-- 3. Sticky Bottom Action Bar -->
+    <LinearLayout
+        android:id="@+id/layout_bottom_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="?attr/colorSurface"
+        android:paddingTop="8dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <!-- Save Settings Button -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_save_settings"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:text="Save Vehicle Settings"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            app:cornerRadius="12dp"
+            app:elevation="0dp" />
+
+    </LinearLayout>
+
     <!-- 2. Scrollable Area -->
     <androidx.core.widget.NestedScrollView
         android:id="@+id/nested_scroll_view"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="10dp"
+        android:layout_marginBottom="8dp"
         android:fillViewport="true"
         app:layout_constraintTop_toBottomOf="@id/card_vehicles_list"
-        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/layout_bottom_bar"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
@@ -96,8 +122,8 @@
                 android:visibility="gone"
                 app:cardBackgroundColor="?attr/colorSurfaceContainer"
                 app:cardCornerRadius="18dp"
-                app:strokeColor="?attr/colorOutlineVariant"
-                app:strokeWidth="1dp"
+                app:strokeColor="?attr/colorPrimary"
+                app:strokeWidth="1.5dp"
                 app:cardElevation="0dp">
 
                 <LinearLayout
@@ -119,7 +145,7 @@
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:text="ADD NEW VEHICLE"
-                            android:textColor="?attr/colorOnSurfaceVariant"
+                            android:textColor="?attr/colorPrimary"
                             android:textSize="14sp"
                             android:textStyle="bold" />
 
@@ -145,7 +171,8 @@
                         app:boxCornerRadiusTopStart="12dp"
                         app:boxCornerRadiusTopEnd="12dp"
                         app:boxCornerRadiusBottomStart="12dp"
-                        app:boxCornerRadiusBottomEnd="12dp">
+                        app:boxCornerRadiusBottomEnd="12dp"
+                        app:helperText="Format: AA:BB:CC:DD:EE:FF">
 
                         <com.google.android.material.textfield.TextInputEditText
                             android:id="@+id/input_edit_name"
@@ -172,7 +199,7 @@
                             android:id="@+id/input_edit_mac"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:hint="MAC Address (e.g. AA:BB:CC:DD:EE:FF)"
+                            android:hint="MAC Address"
                             android:inputType="textCapCharacters"
                             android:textSize="14sp" />
                     </com.google.android.material.textfield.TextInputLayout>
@@ -428,8 +455,8 @@
                             android:id="@+id/slider_connect_rssi"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:valueFrom="-80"
-                            android:valueTo="-55"
+                            android:valueFrom="-90"
+                            android:valueTo="-60"
                             android:stepSize="1"
                             android:value="-75" />
                     </LinearLayout>
@@ -444,8 +471,7 @@
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:layout_marginBottom="20dp">
+                        android:orientation="vertical">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -492,22 +518,11 @@
                             android:id="@+id/slider_disconnect_rssi"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:valueFrom="-95"
-                            android:valueTo="-65"
+                            android:valueFrom="-90"
+                            android:valueTo="-60"
                             android:stepSize="1"
                             android:value="-85" />
                     </LinearLayout>
-
-                    <!-- Save Settings Button -->
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_save_settings"
-                        android:layout_width="match_parent"
-                        android:layout_height="52dp"
-                        android:text="Save Vehicle Settings"
-                        android:textSize="15sp"
-                        android:textStyle="bold"
-                        app:cornerRadius="12dp"
-                        app:elevation="0dp" />
 
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>

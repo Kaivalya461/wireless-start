@@ -32,6 +32,7 @@ public class VehicleDistanceManager {
 
     // In-memory cache to prevent repetitive DB queries every second
     private final Map<String, Integer> disconnectThresholdCache = new ConcurrentHashMap<>();
+    private final Map<String, Integer> connectThresholdCache = new ConcurrentHashMap<>();
 
     // Track which vehicles already triggered the "nearby" alert for the current connection
     private final Set<String> nearbySentVehicles = ConcurrentHashMap.newKeySet();
@@ -41,7 +42,6 @@ public class VehicleDistanceManager {
     private static final int REQUIRED_CONSECUTIVE_LOW_READINGS = 4; // Must stay below threshold for 4 polls (rssi updates flow every 800ms)
     private String closestVehicleMac = null;
     private static final int HYSTERESIS_DBM = 5; // New vehicle must be 5dBm stronger to take crown
-    private static final int NEARBY_RSSI_THRESHOLD = SignalState.SUPER_STRONG.getRssiLimit();
 
     // Debouncing counters for Proximity to prevent flutter while riding
     private final Map<String, Integer> consecutiveNearbyCountMap = new ConcurrentHashMap<>();
@@ -116,10 +116,24 @@ public class VehicleDistanceManager {
         }
     }
 
-    private void checkNearbyProximity(String macAddress, boolean isConnected, int rssi) {
-        int exitThreshold = NEARBY_RSSI_THRESHOLD - 11; // Hysteresis buffer band
+    private int getNearbyRssiThreshold(String macAddress) {
+        int connectThreshold = connectThresholdCache.computeIfAbsent(macAddress, mac -> {
+            Log.i(TAG, "Cache miss for " + mac + ". Querying DB for CONNECT threshold.");
+            if (vehicleRepository != null) {
+                return vehicleRepository.getConnectThreshold(mac);
+            }
+            return SignalState.SUPER_STRONG.getRssiLimit(); // Fallback default if repository is null
+        });
 
-        if (rssi >= NEARBY_RSSI_THRESHOLD) {
+        // Define "Nearby" as a few dBm higher than the connect threshold (e.g., +6 dBm)
+        return connectThreshold + 6;
+    }
+
+    private void checkNearbyProximity(String macAddress, boolean isConnected, int rssi) {
+        int nearbyThreshold = getNearbyRssiThreshold(macAddress);
+        int exitThreshold = nearbyThreshold - 5; // Hysteresis buffer band (5 dBm below nearby)
+
+        if (rssi >= nearbyThreshold) {
             // Reset far counter since we are seeing strong RSSI
             consecutiveFarCountMap.remove(macAddress);
 
@@ -155,7 +169,7 @@ public class VehicleDistanceManager {
                             .emitEvent(macAddress, EXITED_NEARBY, exitedNearbyData);
                 }
             } else {
-                // If we are in the buffer zone (between exitThreshold and NEARBY_RSSI_THRESHOLD),
+                // If we are in the buffer zone (between exitThreshold and nearbyThreshold),
                 // don't count it as a full exit to prevent rapid state flapping.
                 consecutiveFarCountMap.remove(macAddress);
             }
@@ -173,6 +187,7 @@ public class VehicleDistanceManager {
         nearbySentVehicles.remove(macAddress);
         consecutiveLowRssiMap.remove(macAddress);
         disconnectThresholdCache.remove(macAddress);
+        connectThresholdCache.remove(macAddress); // Added here
         consecutiveNearbyCountMap.remove(macAddress);
         consecutiveFarCountMap.remove(macAddress);
 
@@ -227,6 +242,7 @@ public class VehicleDistanceManager {
 
     public void clearAllVehicleCacheData() {
         disconnectThresholdCache.clear();
+        connectThresholdCache.clear();
     }
 
     public String getClosestVehicleMac() {

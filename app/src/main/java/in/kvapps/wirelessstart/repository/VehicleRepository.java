@@ -204,4 +204,16 @@ public class VehicleRepository {
         }
         return -999; // Default fallback if settings aren't found
     }
+
+    public int getConnectThreshold(String macAddress) {
+        if (macAddress == null) return -55; // Default fallback
+        Vehicle vehicle = db.vehicleDao().getVehicleByMac(macAddress);
+        if (vehicle != null) {
+            VehicleSettings settings = db.vehicleSettingsDao().getSettingsForVehicle(vehicle.getId());
+            if (settings != null) {
+                return settings.getConnectRssiThreshold();
+            }
+        }
+        return -55; // Default fallback if settings aren't found
+    }
 }

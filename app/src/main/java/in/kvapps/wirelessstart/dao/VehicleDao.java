@@ -33,10 +33,21 @@ public interface VehicleDao {
     @Query("UPDATE vehicles SET is_default = 1 WHERE id = :vehicleId")
     void setVehicleAsDefault(String vehicleId);
 
+    @Query("SELECT * FROM vehicles")
+    List<Vehicle> getAllVehiclesRaw();
+
+    @Update
+    void updateVehicles(List<Vehicle> vehicles);
+
     @Transaction
     default void switchDefaultVehicle(String vehicleId) {
-        clearAllDefaults();
-        setVehicleAsDefault(vehicleId);
+        List<Vehicle> vehicles = getAllVehiclesRaw();
+        for (Vehicle v : vehicles) {
+            v.setDefault(v.getId().equals(vehicleId));
+        }
+        // Modified VehicleDao default method to update the objects explicitly using Room's @Update
+        // in attempts to fix the Default Vehicle Glow sometimes showing for multiple vehicle cards.
+        updateVehicles(vehicles);
     }
 
     @Query("SELECT macAddress FROM vehicles WHERE macAddress IS NOT NULL AND macAddress != ''")

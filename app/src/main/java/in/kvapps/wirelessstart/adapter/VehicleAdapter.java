@@ -42,6 +42,7 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
     private final Handler handler = new Handler(Looper.getMainLooper());
     protected static List<ConnectionState> lastSeenEligibleStatusList = List.of(ConnectionState.DISCONNECTED, ConnectionState.SCANNING);
     public static final String PAYLOAD_VOLTAGE = "PAYLOAD_VOLTAGE";
+    public static final String PAYLOAD_GLOW = "PAYLOAD_GLOW";
 
     public interface VehicleActionListener {
         void onStartClick(Vehicle vehicle, int position);
@@ -75,21 +76,15 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
 
             if (v1 == null || v2 == null) return false;
 
-            // Check if settings contents match (handling potential nulls safely)
-            boolean areSettingsSame;
-            if (s1 == null && s2 == null) {
-                areSettingsSame = true;
-            } else if (s1 == null || s2 == null) {
-                areSettingsSame = false;
-            } else {
-                areSettingsSame = s1.isStartEngineEnabled() == s2.isStartEngineEnabled() &&
-                        s1.isStopEngineEnabled() == s2.isStopEngineEnabled() &&
-                        s1.isPowerSwitchEnabled() == s2.isPowerSwitchEnabled();
-            }
+            boolean areSettingsSame = (s1 == null && s2 == null) || (s1 != null && s2 != null &&
+                    s1.isStartEngineEnabled() == s2.isStartEngineEnabled() &&
+                    s1.isStopEngineEnabled() == s2.isStopEngineEnabled() &&
+                    s1.isPowerSwitchEnabled() == s2.isPowerSwitchEnabled());
 
             return v1.isConnected() == v2.isConnected() &&
                     v1.isBusy() == v2.isBusy() &&
-                    v1.isDefault() == v2.isDefault() &&
+                    // NOTE: v1.isDefault() is intentionally excluded here
+                    // so DiffUtil triggers a payload update instead of a full re-bind!
                     v1.isPoweredOn() == v2.isPoweredOn() &&
                     Objects.equals(v1.getName(), v2.getName()) &&
                     Objects.equals(v1.getVoltage(), v2.getVoltage()) &&
@@ -116,6 +111,9 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
                 for (Object payload : payloads) {
                     if (PAYLOAD_VOLTAGE.equals(payload)) {
                         holder.updateVoltage(item.getVehicle().getVoltage());
+                    } else if (PAYLOAD_GLOW.equals(payload)) {
+                        // Instant partial update without re-binding click listeners or views
+                        holder.updateGlowState(item.getVehicle().isDefault(), item.getVehicle().isConnected());
                     }
                 }
             }
@@ -403,6 +401,11 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
 
         public void updateVoltage(String voltage) {
             txtVoltageValue.setText(voltage);
+        }
+
+        public void updateGlowState(boolean isActive, boolean isConnected) {
+            txtActiveBadge.setVisibility(isActive ? View.VISIBLE : View.GONE);
+            cardVehicleItem.setGlowActive(isActive && isConnected);
         }
     }
 }

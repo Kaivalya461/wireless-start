@@ -246,7 +246,7 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
                 currentAnimatedWidth = 0f;
             }
 
-            updateConnectionState(vehicle, state, liveRssi);
+            updateConnectionState(vehicle, state, liveRssi, settings);
 
             boolean isActive = vehicle.isDefault();
             txtActiveBadge.setVisibility(isActive ? View.VISIBLE : View.GONE);
@@ -307,7 +307,7 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
             return statusText;
         }
 
-        public void updateConnectionState(Vehicle vehicle, ConnectionState state, int rssiValue) {
+        public void updateConnectionState(Vehicle vehicle, ConnectionState state, int rssiValue, VehicleSettings settings) {
             viewStatusBar.animate().cancel();
             if (activeAnimator != null) {
                 activeAnimator.cancel();
@@ -316,7 +316,7 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
 
             int parentWidth = statusBarParent.getWidth();
             if (parentWidth == 0) {
-                statusBarParent.post(() -> updateConnectionState(vehicle, state, rssiValue));
+                statusBarParent.post(() -> updateConnectionState(vehicle, state, rssiValue, settings));
                 return;
             }
 
@@ -345,7 +345,7 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
                     viewStatusBar.setBackgroundColor(ContextCompat.getColor(itemView.getContext(), colorRes));
 
                     int smoothWidth = VehicleDistanceManager.getInstance()
-                            .getSmoothedWidth(vehicle.getMacAddress(), rssiValue, parentWidth);
+                            .getSmoothedWidth(vehicle.getMacAddress(), rssiValue, parentWidth, settings.getConnectRssiThreshold());
 
                     if (currentAnimatedWidth == 0f && startWidth > 0) {
                         currentAnimatedWidth = startWidth;

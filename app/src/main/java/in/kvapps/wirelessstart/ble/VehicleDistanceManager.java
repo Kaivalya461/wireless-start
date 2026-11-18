@@ -176,9 +176,10 @@ public class VehicleDistanceManager {
         }
     }
 
-    public int getSmoothedWidth(String macAddress, int rawRssi, int parentWidth) {
+    public int getSmoothedWidth(String macAddress, int rawRssi, int parentWidth, int connectRssiThreshold) {
         RssiFilter filter = filterMap.computeIfAbsent(macAddress, k -> new RssiFilter());
-        return filter.filterAndSmooth(rawRssi, parentWidth);
+
+        return filter.filterAndSmooth(rawRssi, parentWidth, connectRssiThreshold);
     }
 
     public void removeVehicle(String macAddress) {

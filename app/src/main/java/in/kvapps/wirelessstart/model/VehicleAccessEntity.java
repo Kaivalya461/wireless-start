@@ -1,0 +1,107 @@
+package in.kvapps.wirelessstart.model;
+
+import androidx.annotation.NonNull;
+import androidx.room.Entity;
+import androidx.room.ForeignKey;
+import androidx.room.Index;
+import androidx.room.PrimaryKey;
+
+@Entity(
+        tableName = "vehicle_access",
+        foreignKeys = @ForeignKey(
+                entity = AccountAccessEntity.class,
+                parentColumns = "email",
+                childColumns = "ownerEmail",
+                onDelete = ForeignKey.CASCADE
+        ),
+        indices = {@Index("ownerEmail")}
+)
+public class VehicleAccessEntity {
+
+    @PrimaryKey
+    @NonNull
+    private String vehicleId;
+
+    @NonNull
+    private String ownerEmail;
+
+    private String subtitle;
+    private int slotId;
+    private String status; // OWNER, TRUSTED, REVOKED
+    private String hmacSecret; // populated once provisioned/synced
+    private long updatedAt;
+
+    public VehicleAccessEntity(@NonNull String vehicleId,
+                               @NonNull String ownerEmail,
+                               String subtitle,
+                               int slotId,
+                               String status,
+                               String hmacSecret,
+                               long updatedAt) {
+        this.vehicleId = vehicleId;
+        this.ownerEmail = ownerEmail;
+        this.subtitle = subtitle;
+        this.slotId = slotId;
+        this.status = status;
+        this.hmacSecret = hmacSecret;
+        this.updatedAt = updatedAt;
+    }
+
+    @NonNull
+    public String getVehicleId() {
+        return vehicleId;
+    }
+
+    public void setVehicleId(@NonNull String vehicleId) {
+        this.vehicleId = vehicleId;
+    }
+
+    @NonNull
+    public String getOwnerEmail() {
+        return ownerEmail;
+    }
+
+    public void setOwnerEmail(@NonNull String ownerEmail) {
+        this.ownerEmail = ownerEmail;
+    }
+
+    public String getSubtitle() {
+        return subtitle;
+    }
+
+    public void setSubtitle(String subtitle) {
+        this.subtitle = subtitle;
+    }
+
+    public int getSlotId() {
+        return slotId;
+    }
+
+    public void setSlotId(int slotId) {
+        this.slotId = slotId;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
+    public String getHmacSecret() {
+        return hmacSecret;
+    }
+
+    public void setHmacSecret(String hmacSecret) {
+        this.hmacSecret = hmacSecret;
+    }
+
+    public long getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(long updatedAt) {
+        this.updatedAt = updatedAt;
+    }
+}

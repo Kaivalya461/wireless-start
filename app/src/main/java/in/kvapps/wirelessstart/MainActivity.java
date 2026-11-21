@@ -52,7 +52,7 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     private static final String TAG = Constants.PHONE_MAIN_ACTIVITY_TAG;
 
     // UI Controls
-    private View cardLogSection;
+    private View cardLogSection, btnProfile;
     private TextView txtLog;
     private ScrollView scrollLog;
     private ImageButton btnMenu;
@@ -96,15 +96,20 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
 
     private final ActivityResultLauncher<Intent> editConfigLauncher =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                if (result.getResultCode() == RESULT_OK) {
+                    selectedVehicle = vehicleRepository.getDefaultVehicle();
+                    onLog("Vehicle Configuration updated.");
+                }
+            });
+
+    private final ActivityResultLauncher<Intent> accountAccessLauncher =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
                 if (result.getResultCode() == RESULT_OK && result.getData() != null) {
                     String newVehicleId = result.getData().getStringExtra("EXTRA_NEW_VEHICLE_ID");
                     if (newVehicleId != null) {
                         pendingFirstTimeConfigVehicles.add(newVehicleId);
                         bleManager.refreshVehiclesScan();
                     }
-                } else if (result.getResultCode() == RESULT_OK) {
-                    selectedVehicle = vehicleRepository.getDefaultVehicle();
-                    onLog("Vehicle Configuration updated.");
                 }
             });
 
@@ -213,6 +218,7 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
         btnMenu = findViewById(R.id.btn_menu);
         cardLogSection = findViewById(R.id.card_log_section);
         recyclerVehicles = findViewById(R.id.recycler_vehicles);
+        btnProfile = findViewById(R.id.btn_profile);
 
         vehicleAdapter = new VehicleAdapter(new VehicleAdapter.VehicleActionListener() {
             @Override
@@ -270,6 +276,9 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     private void setupClickListeners() {
         btnMenu.setOnClickListener(this::showPopupMenu);
         cardLogSection.setOnClickListener(v -> startActivity(new Intent(MainActivity.this, LogHistoryActivity.class)));
+        btnProfile.setOnClickListener(v ->
+//                startActivity(new Intent(MainActivity.this, AccountAccessActivity.class)));
+                accountAccessLauncher.launch(new Intent(this, AccountAccessActivity.class)));
     }
 
     @Override
@@ -527,8 +536,8 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
         List<Vehicle> vehicles = vehicleRepository.getAllVehicles();
         if (vehicles == null || vehicles.isEmpty()) {
             onLog("No vehicles found. Launching initial configuration...");
-            // Launch EditConfigActivity for first-time setup
-            editConfigLauncher.launch(new Intent(this, EditConfigActivity.class));
+            // Launch AccountAccessActivity for first-time setup
+            accountAccessLauncher.launch(new Intent(this, AccountAccessActivity.class));
         }
     }
 }

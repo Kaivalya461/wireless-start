@@ -21,6 +21,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:name=".MyApplication"
@@ -66,6 +67,11 @@
 
         <activity
             android:name=".VehicleCommandLogActivity"
+            android:exported="false"
+            android:theme="@style/Theme.WirelessStart" />
+
+        <activity
+            android:name=".AccountAccessActivity"
             android:exported="false"
             android:theme="@style/Theme.WirelessStart" />
 

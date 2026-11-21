@@ -14,47 +14,53 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelUuid;
 import android.util.Log;
-import android.view.LayoutInflater;
-import android.view.View;
-import android.widget.ProgressBar;
-import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.appcompat.app.AlertDialog;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
-import in.kvapps.wirelessstart.R;
-import in.kvapps.wirelessstart.adapter.ScannedDeviceAdapter;
+import in.kvapps.wirelessstart.helper.ScanVehiclesBottomSheet;
+import in.kvapps.wirelessstart.model.BleDeviceItem;
 
 public class ConfigScanHelper {
+
     private static final String TAG = "ConfigScanHelper";
     public static final int REQUEST_CODE_PERMISSIONS = 101;
     private static final int SCAN_TIMEOUT_MS = 10000;
 
     private final AppCompatActivity activity;
-    private final OnDeviceSelectedListener listener;
+    private final OnDeviceConnectListener listener;
 
     private BluetoothLeScanner bluetoothLeScanner;
-    private ScannedDeviceAdapter scanAdapter;
-    private final ArrayList<BluetoothDevice> scannedDevices = new ArrayList<>();
+    private final Map<String, BluetoothDevice> devicesByMac = new HashMap<>();
+    private final Set<String> existingMacAddresses = new HashSet<>();
 
-    private AlertDialog scanDialog;
-    private View scanDialogView;
+    @Nullable
+    private ScanVehiclesBottomSheet activeSheet;
     private boolean isScanning = false;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable scanTimeoutRunnable = this::handleScanTimeout;
 
-    public interface OnDeviceSelectedListener {
-        void onDeviceSelected(BluetoothDevice device);
+    public interface OnDeviceConnectListener {
+        void onDeviceConnectRequested(@NonNull BluetoothDevice device,
+                                      @NonNull BleDeviceItem item,
+                                      @NonNull ScanVehiclesBottomSheet sheet);
+        void onEnterManuallyRequested(@NonNull ScanVehiclesBottomSheet sheet);
     }
 
-    public ConfigScanHelper(AppCompatActivity activity, OnDeviceSelectedListener listener) {
+    public ConfigScanHelper(@NonNull AppCompatActivity activity,
+                            @NonNull OnDeviceConnectListener listener) {
         this.activity = activity;
         this.listener = listener;
 
@@ -64,80 +70,113 @@ public class ConfigScanHelper {
         }
     }
 
-    public void checkPermissionsAndScan() {
+    public void setExistingMacAddresses(@Nullable Collection<String> macs) {
+        existingMacAddresses.clear();
+        if (macs == null) return;
+        for (String mac : macs) {
+            if (mac != null && !mac.trim().isEmpty()) {
+                existingMacAddresses.add(mac.trim().toUpperCase(Locale.ROOT));
+            }
+        }
+    }
+
+    public void checkPermissionsAndOpenSheet() {
         ArrayList<String> permissionsNeeded = new ArrayList<>();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (activity.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED)
+            if (activity.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
                 permissionsNeeded.add(Manifest.permission.BLUETOOTH_SCAN);
-            if (activity.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)
+            }
+            if (activity.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
                 permissionsNeeded.add(Manifest.permission.BLUETOOTH_CONNECT);
+            }
         } else {
-            if (activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
+            if (activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
                 permissionsNeeded.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            }
         }
 
         if (!permissionsNeeded.isEmpty()) {
             activity.requestPermissions(permissionsNeeded.toArray(new String[0]), REQUEST_CODE_PERMISSIONS);
             return;
         }
-        startBleScan();
+        openScanSheet();
     }
 
-    public void startBleScan() {
+    public void openScanSheet() {
         if (bluetoothLeScanner == null) {
             Toast.makeText(activity, "BLE Scanning not supported on this device", Toast.LENGTH_SHORT).show();
             return;
         }
 
-        scannedDevices.clear();
-        scanAdapter = new ScannedDeviceAdapter(activity, scannedDevices);
+        stopBleScan();
+        devicesByMac.clear();
 
-        scanDialogView = LayoutInflater.from(activity).inflate(R.layout.dialog_scan_progress, null);
-        ProgressBar progressBar = scanDialogView.findViewById(R.id.progress_bar_scan);
-        if (progressBar != null) progressBar.setVisibility(View.VISIBLE);
+        activeSheet = ScanVehiclesBottomSheet.show(
+                activity.getSupportFragmentManager(),
+                new ScanVehiclesBottomSheet.Listener() {
+                    @Override
+                    public void onRequestScan(@NonNull ScanVehiclesBottomSheet sheet) {
+                        executeBleScanCycle();
+                    }
 
-        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(activity);
-        builder.setCustomTitle(scanDialogView);
-        builder.setAdapter(scanAdapter, (dialog, which) -> {
-            BluetoothDevice selectedDevice = scannedDevices.get(which);
-            if (listener != null) {
-                listener.onDeviceSelected(selectedDevice);
-            }
-            stopBleScan();
-        });
+                    @Override
+                    public void onConnectDevice(@NonNull BleDeviceItem deviceItem,
+                                                @NonNull ScanVehiclesBottomSheet sheet) {
+                        stopBleScan();
+                        BluetoothDevice btDevice = devicesByMac.get(deviceItem.getMacAddress());
+                        if (btDevice == null && BluetoothAdapter.getDefaultAdapter() != null) {
+                            try {
+                                btDevice = BluetoothAdapter.getDefaultAdapter()
+                                        .getRemoteDevice(deviceItem.getMacAddress());
+                            } catch (IllegalArgumentException ignored) {
+                            }
+                        }
+                        if (btDevice != null && listener != null) {
+                            listener.onDeviceConnectRequested(btDevice, deviceItem, sheet);
+                        } else {
+                            sheet.resetConnectButton();
+                            Toast.makeText(activity, "Unable to resolve BLE device", Toast.LENGTH_SHORT).show();
+                        }
+                    }
 
-        builder.setNeutralButton("Rescan", null);
-        builder.setOnCancelListener(dialog -> stopBleScan());
-
-        scanDialog = builder.create();
-        scanDialog.show();
-
-        scanDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> executeBleScanCycle());
-        executeBleScanCycle();
+                    @Override
+                    public void onEnterManually(@NonNull ScanVehiclesBottomSheet sheet) {
+                        stopBleScan();
+                        if (listener != null) {
+                            listener.onEnterManuallyRequested(sheet);
+                        }
+                    }
+                }
+        );
     }
 
     private void executeBleScanCycle() {
         handler.removeCallbacks(scanTimeoutRunnable);
-        stopBleScan();
+        stopScanOnly();
 
-        scannedDevices.clear();
-        if (scanAdapter != null) scanAdapter.notifyDataSetChanged();
-
-        if (scanDialogView != null) {
-            ProgressBar pb = scanDialogView.findViewById(R.id.progress_bar_scan);
-            TextView title = scanDialogView.findViewById(R.id.text_scan_title);
-            if (pb != null) pb.setVisibility(View.VISIBLE);
-            if (title != null) title.setText("Scanning for new vehicles...");
+        devicesByMac.clear();
+        if (activeSheet != null) {
+            activeSheet.clearDevices();
+            activeSheet.setScanning(true);
         }
 
         isScanning = true;
-        ScanSettings settings = new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
+        ScanSettings settings = new ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .build();
+
         List<ScanFilter> filters = new ArrayList<>();
-        filters.add(new ScanFilter.Builder().setServiceUuid(new ParcelUuid(BleManager.SERVICE_UUID)).build());
+        filters.add(new ScanFilter.Builder()
+                .setServiceUuid(new ParcelUuid(BleManager.SERVICE_UUID))
+                .build());
 
         try {
             bluetoothLeScanner.startScan(filters, settings, scanCallback);
         } catch (SecurityException e) {
+            isScanning = false;
+            if (activeSheet != null) {
+                activeSheet.setScanning(false);
+            }
             Toast.makeText(activity, "Bluetooth scan permission denied", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -150,17 +189,37 @@ public class ConfigScanHelper {
         public void onScanResult(int callbackType, ScanResult result) {
             super.onScanResult(callbackType, result);
             BluetoothDevice device = result.getDevice();
-            if (!scannedDevices.contains(device)) {
-                scannedDevices.add(device);
-                if (scanAdapter != null) {
-                    activity.runOnUiThread(scanAdapter::notifyDataSetChanged);
+            if (device == null || device.getAddress() == null) return;
+
+            String normalizedMac = device.getAddress().trim().toUpperCase(Locale.ROOT);
+            if (existingMacAddresses.contains(normalizedMac)) {
+                return;
+            }
+
+            devicesByMac.put(normalizedMac, device);
+
+            String deviceName = null;
+            try {
+                deviceName = device.getName();
+            } catch (SecurityException ignored) {
+            }
+            if ((deviceName == null || deviceName.trim().isEmpty()) && result.getScanRecord() != null) {
+                try {
+                    deviceName = result.getScanRecord().getDeviceName();
+                } catch (SecurityException ignored) {
                 }
             }
+
+            BleDeviceItem item = new BleDeviceItem(deviceName, normalizedMac, result.getRssi());
+            activity.runOnUiThread(() -> {
+                if (activeSheet != null && activeSheet.isAdded()) {
+                    activeSheet.addOrUpdateDevice(item);
+                }
+            });
         }
     };
 
-    public void stopBleScan() {
-        handler.removeCallbacks(scanTimeoutRunnable);
+    private void stopScanOnly() {
         if (isScanning && bluetoothLeScanner != null) {
             isScanning = false;
             try {
@@ -169,24 +228,20 @@ public class ConfigScanHelper {
                 Log.e(TAG, "Security exception stopping scan", e);
             }
         }
+    }
 
-        if (scanDialogView != null) {
-            ProgressBar progressBar = scanDialogView.findViewById(R.id.progress_bar_scan);
-            TextView scanTitleText = scanDialogView.findViewById(R.id.text_scan_title);
-            if (progressBar != null) progressBar.setVisibility(View.GONE);
-            if (scanTitleText != null && !scanTitleText.getText().toString().contains("10s")) {
-                scanTitleText.setText("Select Device");
-            }
+    public void stopBleScan() {
+        handler.removeCallbacks(scanTimeoutRunnable);
+        stopScanOnly();
+        if (activeSheet != null && activeSheet.isAdded()) {
+            activeSheet.setScanning(false);
         }
     }
 
     private void handleScanTimeout() {
-        stopBleScan();
-        if (scanDialog != null && scanDialog.isShowing() && scanDialogView != null) {
-            ProgressBar progressBar = scanDialogView.findViewById(R.id.progress_bar_scan);
-            TextView scanTitleText = scanDialogView.findViewById(R.id.text_scan_title);
-            if (progressBar != null) progressBar.setVisibility(View.GONE);
-            if (scanTitleText != null) scanTitleText.setText("Scan Finished.");
+        stopScanOnly();
+        if (activeSheet != null && activeSheet.isAdded()) {
+            activeSheet.setScanning(false);
         }
     }
 }

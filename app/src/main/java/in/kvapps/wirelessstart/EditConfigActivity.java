@@ -11,6 +11,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -30,32 +31,38 @@ import in.kvapps.wirelessstart.ble.ConfigScanHelper;
 import in.kvapps.wirelessstart.ble.ConnectionStateRepository;
 import in.kvapps.wirelessstart.ble.VehicleDistanceManager;
 import in.kvapps.wirelessstart.data.PreferenceManager;
+import in.kvapps.wirelessstart.enums.AccessStatus;
 import in.kvapps.wirelessstart.enums.VehicleControlType;
+import in.kvapps.wirelessstart.model.AccountAccessEntity;
 import in.kvapps.wirelessstart.model.Vehicle;
+import in.kvapps.wirelessstart.model.VehicleAccessEntity;
 import in.kvapps.wirelessstart.model.VehicleSettings;
+import in.kvapps.wirelessstart.repository.AccountAccessRepository;
+import in.kvapps.wirelessstart.repository.VehicleAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
+import in.kvapps.wirelessstart.util.VehicleCloudSync;
 
 public class EditConfigActivity extends AppCompatActivity {
     private static final String TAG = "EditConfigActivity";
 
     // UI Views
-    private TextInputEditText inputName, inputMac;
-    private MaterialButton btnScan, btnSave, btnAddVehicle, btnSaveSettings;
-    private TextView tvCancelAction, tvSelectedVehicleName;
+    private MaterialButton btnAddVehicle, btnSaveSettings;
+    private TextView tvSelectedVehicleName;
     private TextView txtStartVal, txtStopVal, txtConnectRssiVal, txtDisconnectRssiVal;
     private Slider sliderStart, sliderStop, sliderConnectRssi, sliderDisconnectRssi;
     private LinearLayout layoutStartPulseContainer, layoutStopPulseContainer;
     private View dividerStart, dividerStop;
     private NestedScrollView nestedScrollView;
-    private MaterialCardView cardActiveConfig, cardVehicleSettings;
+    private MaterialCardView cardVehicleSettings;
     private RecyclerView recyclerViewVehicles;
 
     // Managers & Repositories
     private PreferenceManager prefs;
     private VehicleRepository vehicleRepository;
     private BleManager bleManager;
-    private ConfigScanHelper configScanHelper;
     private VehicleConfigAdapter vehicleConfigAdapter;
+    private AccountAccessRepository accountAccessRepository;
+    private VehicleAccessRepository vehicleAccessRepository;
 
     private String selectedVehicleId = null;
 
@@ -76,7 +83,6 @@ public class EditConfigActivity extends AppCompatActivity {
         setupVehicleRecyclerView();
         loadInitialSelection();
         setupListeners();
-        initConfigScanHelper();
     }
 
     private void initDependencies() {
@@ -84,16 +90,12 @@ public class EditConfigActivity extends AppCompatActivity {
         prefs = app.getPreferenceManager();
         bleManager = app.getBleManager();
         vehicleRepository = app.getVehicleRepository();
+        accountAccessRepository = app.getAccountAccessRepository();
+        vehicleAccessRepository = app.getVehicleAccessRepository();
     }
 
     private void initViews() {
-        inputName = findViewById(R.id.input_edit_name);
-        inputMac = findViewById(R.id.input_edit_mac);
-        btnScan = findViewById(R.id.btn_scan_ble);
-        btnSave = findViewById(R.id.btn_save_config);
         btnAddVehicle = findViewById(R.id.btn_add_vehicle);
-        tvCancelAction = findViewById(R.id.tv_cancel_action);
-        cardActiveConfig = findViewById(R.id.card_active_config);
         cardVehicleSettings = findViewById(R.id.card_vehicle_settings);
         recyclerViewVehicles = findViewById(R.id.recycler_vehicles);
         nestedScrollView = findViewById(R.id.nested_scroll_view);
@@ -114,34 +116,15 @@ public class EditConfigActivity extends AppCompatActivity {
         txtConnectRssiVal = findViewById(R.id.txt_connect_rssi_value);
         txtDisconnectRssiVal = findViewById(R.id.txt_disconnect_rssi_value);
         btnSaveSettings = findViewById(R.id.btn_save_settings);
-
-        cardActiveConfig.setVisibility(View.GONE);
-    }
-
-    private void initConfigScanHelper() {
-        configScanHelper = new ConfigScanHelper(this, selectedDevice -> {
-            try {
-                inputMac.setText(selectedDevice.getAddress());
-                if (selectedDevice.getName() != null) {
-                    inputName.setText(selectedDevice.getName());
-                }
-            } catch (SecurityException e) {
-                Log.e(TAG, "Security exception getting device info", e);
-            }
-        });
     }
 
     private void setupListeners() {
-        btnScan.setOnClickListener(v -> configScanHelper.checkPermissionsAndScan());
-        btnSave.setOnClickListener(v -> saveNewVehicleConfiguration());
-        btnAddVehicle.setOnClickListener(v -> enterCreateMode());
-        btnSaveSettings.setOnClickListener(v -> saveVehicleSettings());
-
-        tvCancelAction.setOnClickListener(v -> {
-            cardActiveConfig.setVisibility(View.GONE);
-            cardVehicleSettings.setVisibility(View.VISIBLE);
-            btnSaveSettings.setVisibility(View.VISIBLE); // Restore bottom save button
+//        btnSave.setOnClickListener(v -> saveNewVehicleConfiguration()); //    TODO: Marked for deletion
+        btnAddVehicle.setOnClickListener(v -> {
+            Intent intent = new Intent(this, AccountAccessActivity.class);
+            startActivity(intent);
         });
+        btnSaveSettings.setOnClickListener(v -> saveVehicleSettings());
 
         // Sliders change listeners
         sliderStart.addOnChangeListener((slider, value, fromUser) -> {
@@ -160,16 +143,6 @@ public class EditConfigActivity extends AppCompatActivity {
             updateRssiLabel(txtDisconnectRssiVal, value);
             if (fromUser) updateSaveSettingsButtonState();
         });
-
-        // Focus listener to scroll down when typing
-        View.OnFocusChangeListener scrollListener = (v, hasFocus) -> {
-            if (hasFocus && nestedScrollView != null) {
-                nestedScrollView.postDelayed(() ->
-                        nestedScrollView.smoothScrollTo(0, cardActiveConfig.getBottom()), 200);
-            }
-        };
-        inputName.setOnFocusChangeListener(scrollListener);
-        inputMac.setOnFocusChangeListener(scrollListener);
     }
 
     private void setupResourcesData() {
@@ -193,7 +166,6 @@ public class EditConfigActivity extends AppCompatActivity {
             public void onSelect(Vehicle vehicle) {
                 vehicleRepository.setDefaultVehicle(vehicle.getId());
                 onVehicleSelected(vehicle);
-                cardActiveConfig.setVisibility(View.GONE);
                 btnSaveSettings.setVisibility(View.VISIBLE); // Restore bottom save button
                 setResult(RESULT_OK);
             }
@@ -214,27 +186,6 @@ public class EditConfigActivity extends AppCompatActivity {
         }
     }
 
-    private void enterCreateMode() {
-        if (vehicleRepository.getAllVehicles().size() >= 2) {
-            Toast.makeText(this, "Maximum limit of 2 vehicles reached", Toast.LENGTH_SHORT).show();
-            cardActiveConfig.setVisibility(View.GONE);
-            cardVehicleSettings.setVisibility(View.VISIBLE);
-            btnSaveSettings.setVisibility(View.VISIBLE);
-            return;
-        }
-
-        cardActiveConfig.setVisibility(View.VISIBLE);
-        cardVehicleSettings.setVisibility(View.GONE);
-        btnSaveSettings.setVisibility(View.GONE); // Hide the bottom save button
-
-        inputName.setText("");
-        inputMac.setText("");
-
-        if (nestedScrollView != null) {
-            nestedScrollView.post(() -> nestedScrollView.smoothScrollTo(0, cardActiveConfig.getBottom()));
-        }
-    }
-
     private void deleteVehicle(Vehicle vehicle) {
         List<Vehicle> currentList = vehicleRepository.getAllVehicles();
         if (currentList.size() <= 1) {
@@ -252,12 +203,19 @@ public class EditConfigActivity extends AppCompatActivity {
             bleManager.disconnect(vehicle.getMacAddress());
         }
         vehicleRepository.deleteVehicle(vehicle);
+
+        if (vehicleAccessRepository != null) {
+            AccountAccessEntity activeAccount = accountAccessRepository.getActiveAccount();
+            if (activeAccount != null) {
+                vehicleAccessRepository.deleteAccessForVehicle(activeAccount.getEmail(), vehicle.getId());
+            }
+        }
+
         bleManager.refreshVehiclesScan();
         ConnectionStateRepository.getInstance().removeState(vehicle.getMacAddress());
 
         List<Vehicle> updatedList = vehicleRepository.getAllVehiclesWithLiveState(TAG);
         vehicleConfigAdapter.updateData(updatedList, selectedVehicleId);
-        cardActiveConfig.setVisibility(View.GONE);
         btnSaveSettings.setVisibility(View.VISIBLE); // Ensure button is restored
         Toast.makeText(this, "Vehicle deleted", Toast.LENGTH_SHORT).show();
 
@@ -307,40 +265,41 @@ public class EditConfigActivity extends AppCompatActivity {
         updateSaveSettingsButtonState();
     }
 
-    private void saveNewVehicleConfiguration() {
-        String name = inputName.getText() != null ? inputName.getText().toString().trim() : "";
-        String mac = inputMac.getText() != null ? inputMac.getText().toString().trim() : "";
-
-        if (name.isEmpty() || mac.isEmpty()) {
-            Toast.makeText(this, "Please fill in all fields", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        if (vehicleRepository.getAllVehicles().size() >= 2) {
-            Toast.makeText(this, "Maximum limit of 2 vehicles reached.", Toast.LENGTH_LONG).show();
-            return;
-        }
-
-        String newVehicleId = vehicleRepository.addVehicleWithSettings(name, mac, (int) startSliderDefault, (int) stopSliderDefault);
-        Toast.makeText(this, "New Vehicle Added!", Toast.LENGTH_SHORT).show();
-
-        List<Vehicle> updatedList = vehicleRepository.getAllVehiclesWithLiveState(TAG);
-        vehicleConfigAdapter.updateData(updatedList, newVehicleId);
-
-        Vehicle addedObj = vehicleRepository.getVehicleById(newVehicleId);
-        if (addedObj != null) {
-            onVehicleSelected(addedObj);
-        }
-
-        hideKeyboard();
-        cardActiveConfig.setVisibility(View.GONE);
-        cardVehicleSettings.setVisibility(View.VISIBLE);
-        btnSaveSettings.setVisibility(View.VISIBLE); // Restore bottom save button
-
-        Intent resultIntent = new Intent();
-        resultIntent.putExtra("EXTRA_NEW_VEHICLE_ID", newVehicleId);
-        setResult(RESULT_OK, resultIntent);
-    }
+//    TODO: Marked for deletion
+//    private void saveNewVehicleConfiguration() {
+//        String name = inputName.getText() != null ? inputName.getText().toString().trim() : "";
+//        String mac = inputMac.getText() != null ? inputMac.getText().toString().trim() : "";
+//
+//        if (name.isEmpty() || mac.isEmpty()) {
+//            Toast.makeText(this, "Please fill in all fields", Toast.LENGTH_SHORT).show();
+//            return;
+//        }
+//
+//        if (vehicleRepository.getAllVehicles().size() >= 2) {
+//            Toast.makeText(this, "Maximum limit of 2 vehicles reached.", Toast.LENGTH_LONG).show();
+//            return;
+//        }
+//
+//        String newVehicleId = vehicleRepository.addVehicleWithSettings(name, mac, (int) startSliderDefault, (int) stopSliderDefault);
+//        Toast.makeText(this, "New Vehicle Added!", Toast.LENGTH_SHORT).show();
+//
+//        List<Vehicle> updatedList = vehicleRepository.getAllVehiclesWithLiveState(TAG);
+//        vehicleConfigAdapter.updateData(updatedList, newVehicleId);
+//
+//        Vehicle addedObj = vehicleRepository.getVehicleById(newVehicleId);
+//        if (addedObj != null) {
+//            onVehicleSelected(addedObj);
+//        }
+//
+//        hideKeyboard();
+//        cardActiveConfig.setVisibility(View.GONE);
+//        cardVehicleSettings.setVisibility(View.VISIBLE);
+//        btnSaveSettings.setVisibility(View.VISIBLE); // Restore bottom save button
+//
+//        Intent resultIntent = new Intent();
+//        resultIntent.putExtra("EXTRA_NEW_VEHICLE_ID", newVehicleId);
+//        setResult(RESULT_OK, resultIntent);
+//    }
 
     private void saveVehicleSettings() {
         if (selectedVehicleId == null) {
@@ -375,9 +334,6 @@ public class EditConfigActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
-        if (configScanHelper != null) {
-            configScanHelper.stopBleScan();
-        }
     }
 
     // --- Helpers ---
@@ -397,12 +353,5 @@ public class EditConfigActivity extends AppCompatActivity {
         boolean disconnectChanged = sliderDisconnectRssi.getValue() != initialDisconnectRssiValue;
 
         btnSaveSettings.setEnabled(startChanged || stopChanged || connectChanged || disconnectChanged);
-    }
-
-    private void hideKeyboard() {
-        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null && getCurrentFocus() != null) {
-            imm.hideSoftInputFromWindow(getCurrentFocus().getWindowToken(), 0);
-        }
     }
 }

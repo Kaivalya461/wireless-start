@@ -86,4 +86,33 @@ public class DatabaseMigrations {
                     "`timeTaken` INTEGER NOT NULL)");
         }
     };
+
+    public static final Migration MIGRATION_9_10 = new Migration(9, 10) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `account_access` (" +
+                            "`email` TEXT NOT NULL, " +
+                            "`displayName` TEXT, " +
+                            "`role` TEXT, " +
+                            "`updatedAt` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`email`))"
+            );
+
+            db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `vehicle_access` (" +
+                            "`vehicleId` TEXT NOT NULL, " +
+                            "`ownerEmail` TEXT NOT NULL, " +
+                            "`subtitle` TEXT, " +
+                            "`slotId` INTEGER NOT NULL, " +
+                            "`status` TEXT, " +
+                            "`hmacSecret` TEXT, " +
+                            "`updatedAt` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`vehicleId`), " +
+                            "FOREIGN KEY(`ownerEmail`) REFERENCES `account_access`(`email`) ON DELETE CASCADE)"
+            );
+
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_vehicle_access_ownerEmail` ON `vehicle_access` (`ownerEmail`)");
+        }
+    };
 }

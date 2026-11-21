@@ -5,13 +5,18 @@ import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.ProcessLifecycleOwner;
 
+import com.google.firebase.firestore.FirebaseFirestore;
+
 import in.kvapps.wirelessstart.ble.BleCommandManager;
 import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.ble.VehicleDistanceManager;
 import in.kvapps.wirelessstart.ble.BackgroundVehicleEventManager;
 import in.kvapps.wirelessstart.data.PreferenceManager;
+import in.kvapps.wirelessstart.repository.AccountAccessRepository;
 import in.kvapps.wirelessstart.repository.CommandLogsRepository;
+import in.kvapps.wirelessstart.repository.VehicleAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
+import in.kvapps.wirelessstart.util.VehicleCloudSync;
 
 public class MyApplication extends android.app.Application {
 
@@ -22,6 +27,10 @@ public class MyApplication extends android.app.Application {
     private BackgroundVehicleEventManager backgroundVehicleEventManager;
     private BleCommandManager bleCommandManager;
     private CommandLogsRepository commandLogsRepository;
+    private AccountAccessRepository accountAccessRepository;
+    private VehicleAccessRepository vehicleAccessRepository;
+    private VehicleCloudSync vehicleCloudSync;
+    private FirebaseFirestore firestore;
 
     @Override
     public void onCreate() {
@@ -47,6 +56,11 @@ public class MyApplication extends android.app.Application {
         VehicleDistanceManager.getInstance(this);
 
         commandLogsRepository = CommandLogsRepository.getInstance(this);
+
+        accountAccessRepository = AccountAccessRepository.getInstance(this);
+        vehicleAccessRepository = VehicleAccessRepository.getInstance(this);
+        vehicleCloudSync = VehicleCloudSync.getInstance(this);
+        firestore = FirebaseFirestore.getInstance();
 
         // Observe when the app comes to the foreground
         ProcessLifecycleOwner.get().getLifecycle().addObserver(new DefaultLifecycleObserver() {
@@ -90,5 +104,17 @@ public class MyApplication extends android.app.Application {
 
     public CommandLogsRepository getCommandLogsRepository() {
         return commandLogsRepository;
+    }
+
+    public AccountAccessRepository getAccountAccessRepository() {
+        return accountAccessRepository;
+    }
+
+    public VehicleAccessRepository getVehicleAccessRepository() {
+        return vehicleAccessRepository;
+    }
+
+    public VehicleCloudSync getVehicleCloudSync() {
+        return vehicleCloudSync;
     }
 }

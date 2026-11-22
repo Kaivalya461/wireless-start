@@ -278,7 +278,7 @@ public class BleDeviceSession {
                 if (gatt != null) {
                     try { gatt.readRemoteRssi(); } catch (SecurityException ignored) {}
                 }
-                rssiHandler.postDelayed(this, 800);
+                rssiHandler.postDelayed(this, 400);
             }
         };
         rssiHandler.post(rssiRunnable);

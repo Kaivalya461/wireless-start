@@ -57,7 +57,6 @@ public abstract class AppDatabase extends RoomDatabase {
                                     DatabaseMigrations.MIGRATION_8_9,
                                     DatabaseMigrations.MIGRATION_9_10
                             )
-                            .allowMainThreadQueries()
                             .build();
                 }
             }

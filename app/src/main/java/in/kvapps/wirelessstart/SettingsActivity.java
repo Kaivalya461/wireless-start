@@ -2,13 +2,20 @@ package in.kvapps.wirelessstart;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.SwitchCompat;
 
+import java.util.List;
+
 import in.kvapps.wirelessstart.ble.BleDeviceSession;
-import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.ble.BleForegroundService;
+import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.data.PreferenceManager;
+import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
 
 public class SettingsActivity extends AppCompatActivity {
@@ -16,14 +23,14 @@ public class SettingsActivity extends AppCompatActivity {
     private PreferenceManager preferenceManager;
     private BleManager bleManager;
     private VehicleRepository vehicleRepository;
-
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private SwitchCompat switchAutoConnect;
     private SwitchCompat switchFailSafe;
     private SwitchCompat switchForegroundService;
     private SwitchCompat switchEngineSchedule;
     private SwitchCompat switchVoltage;
     private SwitchCompat switchAutoDefaultVehicle;
-    private SwitchCompat switchSyncWatch; // New: Sync Vehicle events to Watch
+    private SwitchCompat switchSyncWatch;
 
     private boolean initialAutoConnect;
     private boolean initialFailSafe;
@@ -31,7 +38,7 @@ public class SettingsActivity extends AppCompatActivity {
     private boolean initialEngineSchedule;
     private boolean initialVoltage;
     private boolean initialAutoDefaultVehicle;
-    private boolean initialSyncWatch; // New: Track initial state for result checking
+    private boolean initialSyncWatch;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -42,6 +49,12 @@ public class SettingsActivity extends AppCompatActivity {
         initUiViews();
         loadStoredPreferences();
         setupListeners();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        mainHandler.removeCallbacksAndMessages(null);
     }
 
     private void initDependencies() {
@@ -58,7 +71,7 @@ public class SettingsActivity extends AppCompatActivity {
         switchEngineSchedule = findViewById(R.id.switch_engine_schedule);
         switchVoltage = findViewById(R.id.switch_voltage);
         switchAutoDefaultVehicle = findViewById(R.id.switch_auto_default_vehicle);
-        switchSyncWatch = findViewById(R.id.switch_sync_watch); // New: Initialize view
+        switchSyncWatch = findViewById(R.id.switch_sync_watch);
     }
 
     private void loadStoredPreferences() {
@@ -69,7 +82,7 @@ public class SettingsActivity extends AppCompatActivity {
             initialEngineSchedule = preferenceManager.isEngineScheduleEnabled();
             initialVoltage = preferenceManager.isTelemetryEnabled();
             initialAutoDefaultVehicle = preferenceManager.isAutoDefaultVehicleEnabled();
-            initialSyncWatch = preferenceManager.isWatchSyncEnabled(); // New: Load preference
+            initialSyncWatch = preferenceManager.isWatchSyncEnabled();
 
             switchAutoConnect.setChecked(initialAutoConnect);
             switchFailSafe.setChecked(initialFailSafe);
@@ -77,7 +90,7 @@ public class SettingsActivity extends AppCompatActivity {
             switchEngineSchedule.setChecked(initialEngineSchedule);
             switchVoltage.setChecked(initialVoltage);
             switchAutoDefaultVehicle.setChecked(initialAutoDefaultVehicle);
-            switchSyncWatch.setChecked(initialSyncWatch); // New: Apply state to switch
+            switchSyncWatch.setChecked(initialSyncWatch);
         }
     }
 
@@ -87,16 +100,10 @@ public class SettingsActivity extends AppCompatActivity {
         });
 
         switchFailSafe.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            if (preferenceManager != null && vehicleRepository.getDefaultVehicle() != null) {
+            if (preferenceManager != null) {
                 preferenceManager.setFailSafeEnabled(isChecked);
-                String macAdd = vehicleRepository.getDefaultVehicle().getMacAddress();
-                if (bleManager != null) {
-                    BleDeviceSession session = bleManager.getSession(macAdd);
-                    if (session != null && session.isConnected()) {
-                        session.syncFailSafeState(isChecked);
-                    }
-                }
             }
+            syncFailSafeForAllVehicles(isChecked);
         });
 
         switchForegroundService.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -114,14 +121,12 @@ public class SettingsActivity extends AppCompatActivity {
             if (preferenceManager != null) preferenceManager.setTelemetryEnabled(isChecked);
         });
 
-        // Auto-Select Default Vehicle Toggle Listener
         switchAutoDefaultVehicle.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (preferenceManager != null) {
                 preferenceManager.setAutoDefaultVehicleEnabled(isChecked);
             }
         });
 
-        // New: Sync Vehicle Events to Watch Toggle Listener
         switchSyncWatch.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (preferenceManager != null) {
                 preferenceManager.setWatchSyncEnabled(isChecked);
@@ -129,6 +134,54 @@ public class SettingsActivity extends AppCompatActivity {
         });
 
         setupScheduledEngineRunListener();
+    }
+
+    private void syncFailSafeForAllVehicles(boolean enabled) {
+        if (vehicleRepository == null || bleManager == null) {
+            return;
+        }
+        vehicleRepository.getAllVehiclesAsync(vehicles -> applyToConnectedVehicles(vehicles, session ->
+                session.syncFailSafeState(enabled)));
+    }
+
+    private void setupScheduledEngineRunListener() {
+        switchEngineSchedule.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (preferenceManager != null) {
+                preferenceManager.setEngineScheduleEnabled(isChecked);
+            }
+            if (isChecked || vehicleRepository == null || bleManager == null) {
+                return;
+            }
+
+            vehicleRepository.getAllVehiclesAsync(vehicles -> applyToConnectedVehicles(vehicles, session -> {
+                session.sendScheduledEpoch(0);
+                mainHandler.postDelayed(() -> {
+                    if (session.isConnected()) {
+                        session.requestScheduleFromEsp32();
+                    }
+                }, 500);
+            }));
+        });
+    }
+
+    private void applyToConnectedVehicles(List<Vehicle> vehicles, @NonNull SessionAction action) {
+        if (vehicles == null || vehicles.isEmpty() || bleManager == null) {
+            return;
+        }
+        for (Vehicle vehicle : vehicles) {
+            if (vehicle == null || vehicle.getMacAddress() == null) {
+                continue;
+            }
+            BleDeviceSession session = bleManager.getSession(vehicle.getMacAddress());
+            if (session != null && session.isConnected()) {
+                action.run(session);
+            }
+        }
+    }
+
+    @FunctionalInterface
+    private interface SessionAction {
+        void run(@NonNull BleDeviceSession session);
     }
 
     @Override
@@ -145,7 +198,7 @@ public class SettingsActivity extends AppCompatActivity {
                 (switchEngineSchedule.isChecked() != initialEngineSchedule) ||
                 (switchVoltage.isChecked() != initialVoltage) ||
                 (switchAutoDefaultVehicle.isChecked() != initialAutoDefaultVehicle) ||
-                (switchSyncWatch.isChecked() != initialSyncWatch); // New: Track change
+                (switchSyncWatch.isChecked() != initialSyncWatch);
 
         if (hasChanges) {
             setResult(RESULT_OK);
@@ -154,29 +207,5 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         super.finish();
-    }
-
-    private void setupScheduledEngineRunListener() {
-        switchEngineSchedule.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            if (preferenceManager != null && vehicleRepository.getDefaultVehicle() != null) {
-                String macAdd = vehicleRepository.getDefaultVehicle().getMacAddress();
-                BleDeviceSession session = bleManager != null ? bleManager.getSession(macAdd) : null;
-
-                if (!isChecked) {
-                    if (session != null && session.isConnected()) {
-                        session.sendScheduledEpoch(0);
-                        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-                            if (session.isConnected()) {
-                                session.requestScheduleFromEsp32();
-                            }
-                        }, 500);
-                    }
-                }
-
-                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-                    preferenceManager.setEngineScheduleEnabled(isChecked);
-                }, 2000);
-            }
-        });
     }
 }

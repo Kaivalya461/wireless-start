@@ -4,6 +4,8 @@ import android.bluetooth.BluetoothAdapter;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.util.Log;
 import android.view.View;
@@ -28,6 +30,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import in.kvapps.wirelessstart.adapter.AccountAccessAdapter;
 import in.kvapps.wirelessstart.ble.ConfigScanHelper;
@@ -70,6 +74,8 @@ public class AccountAccessActivity extends AppCompatActivity {
     private VehicleRepository vehicleRepository;
     private ConfigScanHelper configScanHelper;
 
+    private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Intent resultIntent = new Intent();
     private boolean skipNextResumeReload = false;
 
@@ -104,6 +110,8 @@ public class AccountAccessActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        mainHandler.removeCallbacksAndMessages(null);
+        bgExecutor.shutdown();
         if (firestoreHelper != null) {
             firestoreHelper.shutdown();
         }
@@ -196,19 +204,26 @@ public class AccountAccessActivity extends AppCompatActivity {
             @Override
             public void onVerified(@NonNull OwnerProfile ownerProfile,
                                    @NonNull List<VehicleAccessItem> vehicles) {
-                runOnUiThread(() -> {
+                String normalizedEmail = normalizeEmail(ownerProfile.email());
+                persistAccountAndVehicles(normalizedEmail, ownerProfile, vehicles, () -> {
                     if (isFinishing() || isDestroyed()) {
                         return;
                     }
-                    String normalizedEmail = normalizeEmail(ownerProfile.email());
-                    persistAccountAndVehicles(normalizedEmail, ownerProfile, vehicles);
-                    renderState(
-                            new OwnerProfile(ownerProfile.name(), normalizedEmail),
-                            loadCachedVehicles(normalizedEmail)
-                    );
-                    showToast("Signed in as " + normalizedEmail);
-                    if (sheet != null) {
-                        sheet.dismissSafely();
+                    if (vehicleAccessRepository != null && !normalizedEmail.isEmpty()) {
+                        vehicleAccessRepository.getAccessItemsAsync(normalizedEmail, items -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            renderState(new OwnerProfile(ownerProfile.name(), normalizedEmail), items);
+                            showToast("Signed in as " + normalizedEmail);
+                            if (sheet != null) {
+                                sheet.dismissSafely();
+                            }
+                        });
+                    } else {
+                        renderState(new OwnerProfile(ownerProfile.name(), normalizedEmail), Collections.emptyList());
+                        showToast("Signed in as " + normalizedEmail);
+                        if (sheet != null) {
+                            sheet.dismissSafely();
+                        }
                     }
                 });
             }
@@ -243,25 +258,34 @@ public class AccountAccessActivity extends AppCompatActivity {
     }
 
     private void signOut() {
-        AccountAccessEntity active = accountAccessRepository.getActiveAccount();
-        if (active != null && vehicleAccessRepository != null) {
-            vehicleAccessRepository.clearForOwner(normalizeEmail(active.getEmail()));
-        }
-        accountAccessRepository.clearAll();
-        renderState(null, Collections.emptyList());
-        showToast("Signed out");
+        if (accountAccessRepository == null) return;
+        accountAccessRepository.getActiveAccountAsync(active -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (active != null && vehicleAccessRepository != null) {
+                vehicleAccessRepository.clearForOwner(normalizeEmail(active.getEmail()));
+            }
+            accountAccessRepository.clearAll(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                renderState(null, Collections.emptyList());
+                showToast("Signed out");
+            });
+        });
     }
 
     // --- Vehicle Scanning & Persistence ---
 
     private void handleAddNewVehicleScan() {
-        List<String> existingMacs = vehicleRepository.getAllTargetMacAddresses();
-        if (existingMacs.size() >= MAX_VEHICLES) {
-            showToast("Maximum limit of " + MAX_VEHICLES + " vehicles reached");
-            return;
-        }
-        configScanHelper.setExistingMacAddresses(existingMacs);
-        configScanHelper.checkPermissionsAndOpenSheet();
+        if (vehicleRepository == null) return;
+        vehicleRepository.getAllTargetMacAddressesAsync(existingMacs -> {
+            if (isFinishing() || isDestroyed()) return;
+            List<String> macs = existingMacs != null ? existingMacs : Collections.emptyList();
+            if (macs.size() >= MAX_VEHICLES) {
+                showToast("Maximum limit of " + MAX_VEHICLES + " vehicles reached");
+                return;
+            }
+            configScanHelper.setExistingMacAddresses(macs);
+            configScanHelper.checkPermissionsAndOpenSheet();
+        });
     }
 
     private void addVehicleAndFinishSheet(@NonNull String rawName,
@@ -271,56 +295,62 @@ public class AccountAccessActivity extends AppCompatActivity {
         String name = rawName.trim().isEmpty() ? "CarKeyless" : rawName.trim();
         String mac = VehicleCloudSync.normalizeMac(rawMac);
 
-        String newVehicleId = vehicleRepository.addVehicleWithSettings(
+        vehicleRepository.addVehicleWithSettingsAsync(
                 name,
                 mac,
                 START_SLIDER_DEFAULT_VALUE,
-                STOP_SLIDER_DEFAULT_VALUE
+                STOP_SLIDER_DEFAULT_VALUE,
+                newVehicleId -> {
+                    if (newVehicleId != null) {
+                        syncAddedVehicleToCloudAndAccess(newVehicleId);
+                        Log.i(TAG, isManual ? "New vehicle added manually: " + newVehicleId : "New vehicle added: " + newVehicleId);
+                        resultIntent.putExtra(EXTRA_NEW_VEHICLE_ID, newVehicleId);
+                        setResult(RESULT_OK, resultIntent);
+                    }
+                    if (!isFinishing() && !isDestroyed()) {
+                        sheet.dismiss();
+                        reloadAccessState();
+                    }
+                }
         );
-        syncAddedVehicleToCloudAndAccess(newVehicleId);
-        Log.i(TAG, isManual ? "New vehicle added manually: " + newVehicleId : "New vehicle added: " + newVehicleId);
-
-        resultIntent.putExtra(EXTRA_NEW_VEHICLE_ID, newVehicleId);
-        setResult(RESULT_OK, resultIntent);
-
-        sheet.dismiss();
-        reloadAccessState();
     }
 
     private void syncAddedVehicleToCloudAndAccess(@NonNull String vehicleId) {
-        Vehicle addedVehicle = vehicleRepository.getVehicleById(vehicleId);
-        if (addedVehicle == null || accountAccessRepository == null) {
-            return;
-        }
+        bgExecutor.execute(() -> {
+            Vehicle addedVehicle = vehicleRepository.getVehicleById(vehicleId);
+            if (addedVehicle == null || accountAccessRepository == null) {
+                return;
+            }
 
-        AccountAccessEntity activeAccount = accountAccessRepository.getActiveAccount();
-        if (activeAccount == null) {
-            return;
-        }
+            AccountAccessEntity activeAccount = accountAccessRepository.getActiveAccount();
+            if (activeAccount == null) {
+                return;
+            }
 
-        String ownerEmail = normalizeEmail(activeAccount.getEmail());
-        if (ownerEmail.isEmpty()) {
-            return;
-        }
+            String ownerEmail = normalizeEmail(activeAccount.getEmail());
+            if (ownerEmail.isEmpty()) {
+                return;
+            }
 
-        if (vehicleCloudSync != null) {
-            vehicleCloudSync.pushVehicle(addedVehicle, ownerEmail);
-        }
+            if (vehicleCloudSync != null) {
+                vehicleCloudSync.pushVehicle(addedVehicle, ownerEmail);
+            }
 
-        if (vehicleAccessRepository != null) {
-            int nextSlotId = vehicleAccessRepository.getVehiclesForOwner(ownerEmail).size() + 1;
-            VehicleAccessEntity accessEntity = new VehicleAccessEntity(
-                    addedVehicle.getId(),
-                    ownerEmail,
-                    "Owner Access • Slot " + nextSlotId,
-                    nextSlotId,
-                    AccessStatus.OWNER.name(),
-                    null,
-                    System.currentTimeMillis()
-            );
-            Log.i(TAG, "Created access entry for vehicle " + vehicleId);
-            vehicleAccessRepository.upsertAll(Collections.singletonList(accessEntity));
-        }
+            if (vehicleAccessRepository != null) {
+                int nextSlotId = vehicleAccessRepository.getVehiclesForOwner(ownerEmail).size() + 1;
+                VehicleAccessEntity accessEntity = new VehicleAccessEntity(
+                        addedVehicle.getId(),
+                        ownerEmail,
+                        "Owner Access • Slot " + nextSlotId,
+                        nextSlotId,
+                        AccessStatus.OWNER.name(),
+                        null,
+                        System.currentTimeMillis()
+                );
+                Log.i(TAG, "Created access entry for vehicle " + vehicleId);
+                vehicleAccessRepository.upsertAll(Collections.singletonList(accessEntity));
+            }
+        });
     }
 
     private void showManualVehicleDialog(@NonNull ScanVehiclesBottomSheet sheet) {
@@ -336,11 +366,10 @@ public class AccountAccessActivity extends AppCompatActivity {
         edtMac.setHint("MAC (e.g. AA:BB:CC:DD:EE:FF)");
         edtMac.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
 
-        AlertDialog dialog = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                 .setTitle("Enter Vehicle Manually")
                 .setView(buildManualVehicleInputs(edtName, edtMac))
                 .setNegativeButton("Cancel", null)
-                // Listener is attached after show() so invalid MAC addresses don't auto-dismiss the dialog
                 .setPositiveButton("Add", null)
                 .show();
 
@@ -409,23 +438,35 @@ public class AccountAccessActivity extends AppCompatActivity {
     // --- Cache & UI Rendering ---
 
     private void reloadAccessState() {
-        AccountAccessEntity cached = accountAccessRepository.getActiveAccount();
-        if (cached == null) {
-            renderState(null, Collections.emptyList());
-            return;
-        }
+        if (accountAccessRepository == null) return;
+        accountAccessRepository.getActiveAccountAsync(cached -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (cached == null) {
+                renderState(null, Collections.emptyList());
+                return;
+            }
 
-        String ownerEmail = normalizeEmail(cached.getEmail());
-        OwnerProfile cachedOwner = new OwnerProfile(cached.getDisplayName(), ownerEmail);
-        List<VehicleAccessItem> cachedVehicles = loadCachedVehicles(ownerEmail);
-        Log.d(TAG, "reloadAccessState: email=" + ownerEmail + ", cachedVehiclesCount=" + cachedVehicles.size());
-        renderState(cachedOwner, cachedVehicles);
+            String ownerEmail = normalizeEmail(cached.getEmail());
+            OwnerProfile cachedOwner = new OwnerProfile(cached.getDisplayName(), ownerEmail);
+
+            if (vehicleAccessRepository != null && !ownerEmail.isEmpty()) {
+                vehicleAccessRepository.getAccessItemsAsync(ownerEmail, cachedVehicles -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Log.d(TAG, "reloadAccessState: email=" + ownerEmail + ", cachedVehiclesCount=" + cachedVehicles.size());
+                    renderState(cachedOwner, cachedVehicles);
+                });
+            } else {
+                renderState(cachedOwner, Collections.emptyList());
+            }
+        });
     }
 
     private void persistAccountAndVehicles(@NonNull String normalizedEmail,
                                            @NonNull OwnerProfile ownerProfile,
-                                           @NonNull List<VehicleAccessItem> vehicles) {
+                                           @NonNull List<VehicleAccessItem> vehicles,
+                                           @Nullable Runnable onComplete) {
         if (normalizedEmail.isEmpty()) {
+            if (onComplete != null) mainHandler.post(onComplete);
             return;
         }
 
@@ -435,22 +476,13 @@ public class AccountAccessActivity extends AppCompatActivity {
                 AccessStatus.OWNER.name(),
                 System.currentTimeMillis()
         );
-        accountAccessRepository.upsert(entity);
-
-        if (vehicleAccessRepository != null && !vehicles.isEmpty()) {
-            vehicleAccessRepository.saveAccessItems(normalizedEmail, vehicles);
-        }
-//        Log.d(TAG, "persistAccountAndVehicles: email=" + normalizedEmail
-//                + ", currentAccessCount=" + loadCachedVehicles(normalizedEmail).size());
-    }
-
-    @NonNull
-    private List<VehicleAccessItem> loadCachedVehicles(@NonNull String normalizedEmail) {
-        if (vehicleAccessRepository == null || normalizedEmail.isEmpty()) {
-            return Collections.emptyList();
-        }
-        List<VehicleAccessItem> items = vehicleAccessRepository.getAccessItems(normalizedEmail);
-        return items != null ? items : Collections.emptyList();
+        accountAccessRepository.upsert(entity, () -> {
+            if (vehicleAccessRepository != null && !vehicles.isEmpty()) {
+                vehicleAccessRepository.saveAccessItemsAsync(normalizedEmail, vehicles, onComplete);
+            } else if (onComplete != null) {
+                onComplete.run();
+            }
+        });
     }
 
     @NonNull

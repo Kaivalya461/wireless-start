@@ -12,12 +12,16 @@ import android.os.Build;
 import android.os.IBinder;
 import android.util.Log;
 
+import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import in.kvapps.wirelessstart.MainActivity;
 import in.kvapps.wirelessstart.MyApplication;
@@ -29,9 +33,7 @@ import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
 import in.kvapps.wirelessstart.shared.Constants;
 import in.kvapps.wirelessstart.util.AppLogger;
-import in.kvapps.wirelessstart.util.FeedbackUtils;
 import in.kvapps.wirelessstart.util.UiUtils;
-import in.kvapps.wirelessstart.util.WearSyncUtils;
 
 public class BleForegroundService extends Service implements ConnectionStateRepository.OnConnectionStateChangedListener {
 
@@ -43,13 +45,16 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
 
     // Watchdog interval: Check connection status every 15 minutes
     private static final long WATCHDOG_INTERVAL_MS = 15L * 60L * 1000L;
+    private static final long STALE_SCAN_THRESHOLD_MS = 10L * 60L * 1000L;
+
     private final Map<String, ConnectionState> lastKnownStates = new HashMap<>();
+    private final ExecutorService serviceExecutor = Executors.newSingleThreadExecutor();
+    private volatile ScanHealth currentHealth = ScanHealth.HEALTHY;
 
     @Override
     public void onCreate() {
         super.onCreate();
         createNotificationChannel();
-        // Register to listen to the Single Source of Truth connection state repository
         ConnectionStateRepository.getInstance().addListener(this);
     }
 
@@ -70,26 +75,25 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
             }
         }
 
-        // Determine correct initial notification state from Room Repository (SSOT)
-        VehicleRepository vehicleRepository = getVehicleRepository();
-        Vehicle defaultVehicle = null;
-        if (vehicleRepository != null) {
-            defaultVehicle = vehicleRepository.getDefaultVehicle();
-        }
-
-        // 1. MANDATORY: Call startForeground immediately with the accurate state
-        ScanHealth initialHealth = ScanHealth.HEALTHY;
+        // 1. MANDATORY: Call startForeground immediately without blocking on Room
         BleManager manager = getBleManager();
-        if (defaultVehicle != null && defaultVehicle.getMacAddress() != null && manager != null) {
-            initialHealth = evaluateScanHealth(manager, defaultVehicle.getMacAddress());
-        }
-        Notification notification = createNotification(initialHealth);
-        startForeground(Constants.FOREGROUND_SERVICE_NOTIFICATION_ID, notification);
+        ScanHealth initialHealth = (manager != null && !manager.isBluetoothEnabled())
+                ? ScanHealth.FAILURE
+                : ScanHealth.HEALTHY;
+        currentHealth = initialHealth;
 
-        // 2. Trigger initial connection/scanning if not already connected
+        Notification initialNotification = buildNotification(
+                initialHealth,
+                Collections.emptyList(),
+                0,
+                0
+        );
+        startForeground(Constants.FOREGROUND_SERVICE_NOTIFICATION_ID, initialNotification);
+
+        // 2. Trigger initial multi-vehicle connection/scanning off the main thread
         triggerInitialConnection();
 
-        // 3. Schedule the first Doze-safe background watchdog alarm
+        // 3. Schedule the Doze-safe background watchdog alarm
         scheduleNextWatchdogAlarm();
 
         return START_STICKY;
@@ -100,14 +104,16 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
         ConnectionState currentState = newState.getState();
         ConnectionState previousState = lastKnownStates.get(macAddress);
 
-        switch (newState.getState()) {
+        switch (currentState) {
             case CONNECTED:
                 if (previousState != ConnectionState.CONNECTED) {
                     updateForegroundNotification(ScanHealth.HEALTHY);
                 }
                 break;
             case DISCOVERING:
-                updateForegroundNotification(ScanHealth.HEALTHY);
+                if (previousState != ConnectionState.DISCOVERING) {
+                    updateForegroundNotification(ScanHealth.HEALTHY);
+                }
                 break;
             case DISCONNECTED:
                 if (previousState != ConnectionState.DISCONNECTED) {
@@ -151,7 +157,8 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
                 updateForegroundNotification(ScanHealth.FAILURE);
                 try {
                     alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent);
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                }
             }
         }
     }
@@ -173,40 +180,50 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
     }
 
     /**
-     * Updates the foreground notification dynamically.
-     *
-     * @param health Scan Health status to determine
+     * Updates the foreground notification dynamically using background DB state.
      */
     public void updateForegroundNotification(ScanHealth health) {
-        Notification notification = createNotification(health);
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        if (manager != null) {
-            manager.notify(Constants.FOREGROUND_SERVICE_NOTIFICATION_ID, notification);
-        }
+        currentHealth = health;
+        serviceExecutor.execute(() -> {
+            List<Vehicle> vehicles = fetchVehiclesSafely();
+            BleManager manager = getBleManager();
+            int connectedCount = countConnectedVehicles(vehicles, manager);
+            int totalVehicles = vehicles.size();
+
+            Notification notification = buildNotification(health, vehicles, connectedCount, totalVehicles);
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) {
+                nm.notify(Constants.FOREGROUND_SERVICE_NOTIFICATION_ID, notification);
+            }
+        });
     }
 
     private void triggerInitialConnection() {
         BleManager manager = getBleManager();
-        if (manager != null) {
-            if (!manager.isBluetoothEnabled()) {
-                AppLogger.logToDatabaseAndLogcat(this, TAG, "[BLE BACKGROUND] System Alert: Please turn on phone Bluetooth.");
-                return;
-            }
+        if (manager == null) return;
 
-            PreferenceManager preferenceManager = new PreferenceManager(getApplicationContext());
-            VehicleRepository vehicleRepository = new VehicleRepository(getApplicationContext());
-            Vehicle defaultVehicle = vehicleRepository.getDefaultVehicle();
-
-            if (preferenceManager.isAutoConnectEnabled()
-                    && defaultVehicle != null
-                    && defaultVehicle.getMacAddress() != null) {
-                String targetMac = defaultVehicle.getMacAddress();
-                if (!targetMac.trim().isEmpty() && !manager.isConnected(targetMac)) {
-//                    AppLogger.logToDatabaseAndLogcat(this, TAG, "ForegroundService: Initial connect trigger for " + targetMac);
-                    manager.startMultiVehicleScan();
-                }
-            }
+        if (!manager.isBluetoothEnabled()) {
+            AppLogger.logToDatabaseAndLogcat(this, TAG, "[BLE BACKGROUND] System Alert: Please turn on phone Bluetooth.");
+            updateForegroundNotification(ScanHealth.FAILURE);
+            return;
         }
+
+        serviceExecutor.execute(() -> {
+            PreferenceManager preferenceManager = new PreferenceManager(getApplicationContext());
+            List<Vehicle> vehicles = fetchVehiclesSafely();
+            boolean hasDisconnectedVehicle = hasAnyDisconnectedVehicle(vehicles, manager);
+
+            if (preferenceManager.isAutoConnectEnabled() && !vehicles.isEmpty() && hasDisconnectedVehicle) {
+                manager.startMultiVehicleScan();
+            }
+
+            int connectedCount = countConnectedVehicles(vehicles, manager);
+            Notification notification = buildNotification(currentHealth, vehicles, connectedCount, vehicles.size());
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) {
+                nm.notify(Constants.FOREGROUND_SERVICE_NOTIFICATION_ID, notification);
+            }
+        });
     }
 
     // Method executed when user clicks "Recover Scan" on the notification
@@ -215,53 +232,100 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
         BleManager manager = getBleManager();
         if (manager == null) return;
 
-        VehicleRepository vehicleRepository = new VehicleRepository(getApplicationContext());
-        Vehicle defaultVehicle = vehicleRepository.getDefaultVehicle();
-        if (defaultVehicle == null || defaultVehicle.getMacAddress() == null) return;
+        serviceExecutor.execute(() -> {
+            List<Vehicle> vehicles = fetchVehiclesSafely();
+            if (vehicles.isEmpty()) return;
 
-        // Reset BLE stack and restart scanning
-        manager.release();
-        manager.startMultiVehicleScan();
-
-        updateForegroundNotification(ScanHealth.HEALTHY);
+            manager.release();
+            manager.startMultiVehicleScan();
+            updateForegroundNotification(ScanHealth.HEALTHY);
+        });
     }
 
     private void performWatchdogCheck() {
-        Log.i(TAG, "Watchdog Check: Evaluating background BLE health...");
+        Log.i(TAG, "Watchdog Check: Evaluating background BLE health across all vehicles...");
         BleManager manager = getBleManager();
         if (manager == null) return;
 
-        VehicleRepository vehicleRepository = new VehicleRepository(getApplicationContext());
-        Vehicle defaultVehicle = vehicleRepository.getDefaultVehicle();
+        serviceExecutor.execute(() -> {
+            List<Vehicle> vehicles = fetchVehiclesSafely();
+            if (vehicles.isEmpty()) {
+                updateForegroundNotification(ScanHealth.HEALTHY);
+                return;
+            }
 
-        if (defaultVehicle == null || defaultVehicle.getMacAddress() == null) return;
-        String targetMac = defaultVehicle.getMacAddress();
+            ScanHealth health = evaluateScanHealth(manager, vehicles);
+            currentHealth = health;
 
-        if (targetMac.trim().isEmpty()) return;
+            if (health == ScanHealth.FAILURE || health == ScanHealth.WARNING) {
+                if (health == ScanHealth.WARNING) {
+                    Log.w(TAG, "Scan health is WARNING. Showing manual recovery button.");
+                }
+                updateForegroundNotification(health);
+                return;
+            }
 
-        // Evaluate Scan Health
-        ScanHealth health = evaluateScanHealth(manager, targetMac);
-
-        if (health == ScanHealth.FAILURE) {
+            if (hasAnyDisconnectedVehicle(vehicles, manager)) {
+                manager.startMultiVehicleScan();
+            }
             updateForegroundNotification(health);
-            return;
+        });
+    }
+
+    private ScanHealth evaluateScanHealth(BleManager manager, List<Vehicle> vehicles) {
+        if (!manager.isBluetoothEnabled()) {
+            return ScanHealth.FAILURE;
         }
 
-        if (health == ScanHealth.WARNING) {
-            // Shows warning text AND dynamically pops up the "Recover Scan" button
-            updateForegroundNotification(health);
-            Log.w(TAG, "Scan health is WARNING. Showing manual recovery button.");
-            return;
+        // If all configured vehicles are already connected, scan health is healthy
+        if (!hasAnyDisconnectedVehicle(vehicles, manager)) {
+            return ScanHealth.HEALTHY;
         }
 
-        if (manager.isConnected(targetMac)) {
-            updateForegroundNotification(health);
-            return;
+        long lastScanStartTime = BleScanManager.getLastScanStartTimestamp();
+        long timeSinceLastScanStart = System.currentTimeMillis() - lastScanStartTime;
+
+        if (lastScanStartTime == 0 || timeSinceLastScanStart > STALE_SCAN_THRESHOLD_MS) {
+            return ScanHealth.WARNING;
         }
 
-        // Disconnected & Healthy: Active scanning (No button shown)
-        updateForegroundNotification(health);
-        manager.startMultiVehicleScan();
+        return ScanHealth.HEALTHY;
+    }
+
+    private boolean hasAnyDisconnectedVehicle(List<Vehicle> vehicles, @Nullable BleManager manager) {
+        if (vehicles == null || vehicles.isEmpty() || manager == null) {
+            return false;
+        }
+        for (Vehicle v : vehicles) {
+            String mac = v.getMacAddress();
+            if (mac != null && !mac.trim().isEmpty() && !manager.isConnected(mac)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int countConnectedVehicles(List<Vehicle> vehicles, @Nullable BleManager manager) {
+        if (vehicles == null || vehicles.isEmpty() || manager == null) {
+            return 0;
+        }
+        int connectedCount = 0;
+        for (Vehicle v : vehicles) {
+            String mac = v.getMacAddress();
+            if (mac != null && !mac.trim().isEmpty() && manager.isConnected(mac)) {
+                connectedCount++;
+            }
+        }
+        return connectedCount;
+    }
+
+    private List<Vehicle> fetchVehiclesSafely() {
+        VehicleRepository vehicleRepository = getVehicleRepository();
+        if (vehicleRepository == null) {
+            return Collections.emptyList();
+        }
+        List<Vehicle> vehicles = vehicleRepository.getAllVehicles();
+        return vehicles != null ? vehicles : Collections.emptyList();
     }
 
     private void forceStopApp() {
@@ -280,17 +344,19 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
         System.exit(0);
     }
 
+    @Nullable
     private BleManager getBleManager() {
         MyApplication app = (MyApplication) getApplication();
         return app != null ? app.getBleManager() : null;
     }
 
+    @Nullable
     private VehicleRepository getVehicleRepository() {
         MyApplication app = (MyApplication) getApplication();
         return app != null ? app.getVehicleRepository() : null;
     }
 
-    private Notification createNotification(ScanHealth health) {
+    private Notification buildNotification(ScanHealth health, List<Vehicle> vehicles, int connectedCount, int totalVehicles) {
         Intent notificationIntent = new Intent(this, MainActivity.class);
         PendingIntent pendingIntent = PendingIntent.getActivity(
                 this, 0, notificationIntent,
@@ -306,22 +372,8 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
         );
 
         PreferenceManager preferenceManager = new PreferenceManager(getApplicationContext());
-        VehicleRepository vehicleRepository = new VehicleRepository(getApplicationContext());
         BleManager bleManager = getBleManager();
-        List<Vehicle> vehicles = vehicleRepository.getAllVehicles();
 
-        int totalVehicles = vehicles != null ? vehicles.size() : 0;
-        int connectedCount = 0;
-
-        if (vehicles != null && bleManager != null) {
-            for (Vehicle v : vehicles) {
-                if (bleManager.isConnected(v.getMacAddress())) {
-                    connectedCount++;
-                }
-            }
-        }
-
-        // Format Health String for the Last Scan Start line brackets
         String healthStr = "Healthy";
         if (health == ScanHealth.WARNING) {
             healthStr = "Warning";
@@ -332,43 +384,35 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
         String devicesLine = String.format(Locale.getDefault(), "Vehicles: %d/%d Connected", connectedCount, totalVehicles);
         long lastScanStartTimestamp = BleScanManager.getLastScanStartTimestamp();
         String lastScanStartDesc = UiUtils.formatRelativeTime(lastScanStartTimestamp);
-
-        // Combined Last Scan Start line with ScanStatus in round brackets
         String lastScanStartLine = String.format(Locale.getDefault(), "Scan Start: %s (%s)", lastScanStartDesc, healthStr);
 
-        // Setup InboxStyle for multi-line display
         NotificationCompat.InboxStyle inboxStyle = new NotificationCompat.InboxStyle()
                 .setBigContentTitle(devicesLine)
                 .addLine(lastScanStartLine);
 
-        if (vehicles != null) {
-            for (Vehicle v : vehicles) {
-                boolean isConnected = (bleManager != null && bleManager.isConnected(v.getMacAddress()));
+        for (Vehicle v : vehicles) {
+            boolean isConnected = (bleManager != null && v.getMacAddress() != null && bleManager.isConnected(v.getMacAddress()));
 
-                String line;
-                if (isConnected) {
-                    // Show only Connected when online
-                    line = String.format(Locale.getDefault(), "• %s: Connected", v.getName());
-                } else {
-                    // Show Offline and last seen time when disconnected
-                    long lastSeen = preferenceManager.getLastSeenTimestamp(v.getMacAddress());
-                    String timeDesc = UiUtils.formatRelativeTimeLastSeen(lastSeen);
-                    line = String.format(Locale.getDefault(), "• %s: Offline (%s)", v.getName(), timeDesc);
-                }
-
-                inboxStyle.addLine(line);
+            String line;
+            if (isConnected) {
+                line = String.format(Locale.getDefault(), "• %s: Connected", v.getName());
+            } else {
+                long lastSeen = preferenceManager.getLastSeenTimestamp(v.getMacAddress());
+                String timeDesc = UiUtils.formatRelativeTimeLastSeen(lastSeen);
+                line = String.format(Locale.getDefault(), "• %s: Offline (%s)", v.getName(), timeDesc);
             }
+
+            inboxStyle.addLine(line);
         }
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle("Wireless Start Service")
-                .setContentText(devicesLine) // Collapsed view text summary
-                .setStyle(inboxStyle)        // Expanded multi-line view
+                .setContentText(devicesLine)
+                .setStyle(inboxStyle)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentIntent(pendingIntent)
                 .setOngoing(true);
 
-        // Add Recover Scan button if in WARNING state
         if (health == ScanHealth.WARNING) {
             Intent recoverScanIntent = new Intent(this, BleForegroundService.class);
             recoverScanIntent.setAction(ACTION_RECOVER_SCAN);
@@ -381,8 +425,7 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
 
         builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Force Stop", forceStopPendingIntent);
 
-        // Show chronometer if any vehicle is scanning/disconnected
-        if (connectedCount < totalVehicles) {
+        if (totalVehicles > 0 && connectedCount < totalVehicles) {
             builder.setUsesChronometer(true).setWhen(System.currentTimeMillis());
         } else {
             builder.setUsesChronometer(false);
@@ -403,36 +446,12 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
         }
     }
 
-    private ScanHealth evaluateScanHealth(BleManager manager, String targetMac) {
-        if (!manager.isBluetoothEnabled()) {
-            return ScanHealth.FAILURE;
-        }
-
-        // If already connected, it's inherently healthy
-        if (manager.isConnected(targetMac)) {
-            return ScanHealth.HEALTHY;
-        }
-
-        // Check the last ble scan start time (e.g., more than 10 minutes)
-        long lastScanStartTime = BleScanManager.getLastScanStartTimestamp();
-        long timeSinceLastScanStart = System.currentTimeMillis() - lastScanStartTime;
-        long tenMinutesMs = 10L * 60L * 1000L;
-
-        // If it's been more than 10 minutes since the last hardware scan start,
-        // Android could have likely throttled or frozen the background scan,
-        // Update Scan status to WARNING which shows Recover Scan button to user.
-        if (lastScanStartTime == 0 || timeSinceLastScanStart > tenMinutesMs) {
-            return ScanHealth.WARNING;
-        }
-
-        return ScanHealth.HEALTHY;
-    }
-
     @Override
     public void onDestroy() {
         super.onDestroy();
         cancelWatchdogAlarm();
         ConnectionStateRepository.getInstance().removeListener(this);
+        serviceExecutor.shutdown();
 
         BleManager manager = getBleManager();
         if (manager != null) {
@@ -440,6 +459,7 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
         }
     }
 
+    @Nullable
     @Override
     public IBinder onBind(Intent intent) {
         return null;

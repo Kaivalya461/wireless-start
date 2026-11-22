@@ -4,11 +4,15 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 import in.kvapps.wirelessstart.MyApplication;
 import in.kvapps.wirelessstart.dto.CmdExecResultData;
 import in.kvapps.wirelessstart.dto.VehicleEventData;
 import in.kvapps.wirelessstart.enums.CommandActionType;
 import in.kvapps.wirelessstart.enums.VehicleEventType;
+import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleSettings;
 import in.kvapps.wirelessstart.repository.CommandLogsRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
@@ -23,6 +27,7 @@ public class BleCommandManager implements VehicleEventRepository.VehicleEventLis
     private final Context context;
     private final BleManager bleManager;
     private final VehicleRepository vehicleRepository;
+    private final ExecutorService commandExecutor = Executors.newSingleThreadExecutor();
 
     private String pendingCommand;
     private String pendingMacAddress;
@@ -67,45 +72,57 @@ public class BleCommandManager implements VehicleEventRepository.VehicleEventLis
      */
     public void sendCommand(String macAddress, CommandActionType actionType, boolean tertiaryState, CommandCallback callback, boolean isWatch) {
         if (macAddress == null || macAddress.isEmpty()) {
-            if (callback != null) callback.onCommandFinished(new CmdExecResultData(null, Constants.COMMAND_SYSTEM_FAILURE, 0));
+            if (callback != null) {
+                handler.post(() -> callback.onCommandFinished(new CmdExecResultData(null, Constants.COMMAND_SYSTEM_FAILURE, 0)));
+            }
             return;
         }
 
-        // 1. Resolve vehicle and settings
-        var vehicle = vehicleRepository.getVehicleByMac(macAddress);
-        if (vehicle == null) {
-            AppLogger.logToDatabaseAndLogcat(context, TAG, "[COMMAND] Vehicle not found for MAC: " + macAddress);
-            if (callback != null) callback.onCommandFinished(new CmdExecResultData(null, Constants.COMMAND_SYSTEM_FAILURE, 0));
-            return;
-        }
+        commandExecutor.execute(() -> {
+            // 1. Resolve vehicle and settings off the main thread
+            Vehicle vehicle = vehicleRepository.getVehicleByMac(macAddress);
+            if (vehicle == null) {
+                AppLogger.logToDatabaseAndLogcat(context, TAG, "[COMMAND] Vehicle not found for MAC: " + macAddress);
+                if (callback != null) {
+                    handler.post(() -> callback.onCommandFinished(new CmdExecResultData(null, Constants.COMMAND_SYSTEM_FAILURE, 0)));
+                }
+                return;
+            }
 
-        VehicleSettings vehicleSettings = vehicleRepository.getSettingsForVehicle(vehicle.getId());
+            VehicleSettings vehicleSettings = vehicleRepository.getSettingsForVehicle(vehicle.getId());
 
-        // 2. Automatically determine the correct physical command string based on VehicleControlType
-        String resolvedCommand = resolveCommandString(vehicleSettings, actionType, tertiaryState);
-        if (resolvedCommand == null) {
-            AppLogger.logToDatabaseAndLogcat(context, TAG, "[COMMAND] Failed to resolve command string for action type.");
-            if (callback != null) callback.onCommandFinished(new CmdExecResultData(null, Constants.COMMAND_SYSTEM_FAILURE, 0));
-            return;
-        }
+            // 2. Automatically determine the correct physical command string based on VehicleControlType
+            String resolvedCommand = resolveCommandString(vehicleSettings, actionType, tertiaryState);
+            if (resolvedCommand == null) {
+                AppLogger.logToDatabaseAndLogcat(context, TAG, "[COMMAND] Failed to resolve command string for action type.");
+                if (callback != null) {
+                    handler.post(() -> callback.onCommandFinished(new CmdExecResultData(null, Constants.COMMAND_SYSTEM_FAILURE, 0)));
+                }
+                return;
+            }
 
-        // Cancel any previous pending timeout
-        handler.removeCallbacks(connectionTimeoutRunnable);
+            handler.post(() -> {
+                // Cancel any previous pending timeout
+                handler.removeCallbacks(connectionTimeoutRunnable);
 
-        this.pendingMacAddress = macAddress;
-        this.pendingCommand = resolvedCommand;
-        this.commandStartTime = System.currentTimeMillis();
-        this.activeCallback = callback;
+                this.pendingMacAddress = macAddress;
+                this.pendingCommand = resolvedCommand;
+                this.commandStartTime = System.currentTimeMillis();
+                this.activeCallback = callback;
 
-        if (bleManager.isConnected(macAddress)) {
-            flushAndExecutePendingCommand();
-        } else {
-            AppLogger.logToDatabaseAndLogcat(context, TAG, "[COMMAND] Device not connected. Initiating connection for: " + resolvedCommand);
-            bleManager.connect(macAddress, false);
+                if (bleManager != null && bleManager.isConnected(macAddress)) {
+                    flushAndExecutePendingCommand();
+                } else {
+                    AppLogger.logToDatabaseAndLogcat(context, TAG, "[COMMAND] Device not connected. Initiating connection for: " + resolvedCommand);
+                    if (bleManager != null) {
+                        bleManager.connect(macAddress, false);
+                    }
 
-            // Start connection timeout (7 seconds) in case device is powered off or out of range
-            handler.postDelayed(connectionTimeoutRunnable, 7000);
-        }
+                    // Start connection timeout (7 seconds) in case device is powered off or out of range
+                    handler.postDelayed(connectionTimeoutRunnable, 7000);
+                }
+            });
+        });
     }
 
     // Overload for primary/secondary actions that don't need a boolean toggle state
@@ -129,13 +146,13 @@ public class BleCommandManager implements VehicleEventRepository.VehicleEventLis
 
     @Override
     public void onVehicleEvent(String macAddress, VehicleEventType vehicleEventType, VehicleEventData vehicleEventData) {
-        // When connection succeeds, check if we have a pending command waiting for this specific MAC
         if (vehicleEventType == VehicleEventType.READY_FOR_CONTROL) {
-            if (pendingCommand != null && pendingMacAddress != null && pendingMacAddress.equalsIgnoreCase(macAddress)) {
-                // Cancel timeout since connection succeeded
-                handler.removeCallbacks(connectionTimeoutRunnable);
-                flushAndExecutePendingCommand();
-            }
+            handler.post(() -> {
+                if (pendingCommand != null && pendingMacAddress != null && pendingMacAddress.equalsIgnoreCase(macAddress)) {
+                    handler.removeCallbacks(connectionTimeoutRunnable);
+                    flushAndExecutePendingCommand();
+                }
+            });
         }
     }
 
@@ -145,16 +162,28 @@ public class BleCommandManager implements VehicleEventRepository.VehicleEventLis
         final String commandToSend = pendingCommand;
         final String mac = pendingMacAddress;
 
-        BleDeviceSession session = bleManager.getSession(mac);
+        BleDeviceSession session = bleManager != null ? bleManager.getSession(mac) : null;
         if (session != null && session.isConnected()) {
-            var vehicleSettings = vehicleRepository.getSettingsForVehicle(vehicleRepository.getVehicleByMac(mac).getId());
-            String formattedCommand = VehicleUtils.getFormattedCommand(commandToSend, vehicleSettings);
+            commandExecutor.execute(() -> {
+                Vehicle vehicle = vehicleRepository.getVehicleByMac(mac);
+                VehicleSettings vehicleSettings = (vehicle != null)
+                        ? vehicleRepository.getSettingsForVehicle(vehicle.getId())
+                        : null;
+                String formattedCommand = VehicleUtils.getFormattedCommand(commandToSend, vehicleSettings);
 
-            // Use sendTextCommand to safely map string commands into the session
-            session.sendTextCommand(formattedCommand,
-                    () -> handleResult(formattedCommand, Constants.COMMAND_SUCCESS),
-                    () -> handleResult(formattedCommand, Constants.COMMAND_FAILURE)
-            );
+                handler.post(() -> {
+                    BleDeviceSession currentSession = bleManager != null ? bleManager.getSession(mac) : null;
+                    if (currentSession != null && currentSession.isConnected()) {
+                        currentSession.sendTextCommand(formattedCommand,
+                                () -> handleResult(formattedCommand, Constants.COMMAND_SUCCESS),
+                                () -> handleResult(formattedCommand, Constants.COMMAND_FAILURE)
+                        );
+                    } else {
+                        AppLogger.logToDatabaseAndLogcat(context, TAG, "[COMMAND] Failed to execute: Session is null or disconnected.");
+                        handleResult(commandToSend, Constants.COMMAND_SYSTEM_FAILURE);
+                    }
+                });
+            });
         } else {
             AppLogger.logToDatabaseAndLogcat(context, TAG, "[COMMAND] Failed to execute: Session is null or disconnected.");
             handleResult(commandToSend, Constants.COMMAND_SYSTEM_FAILURE);
@@ -162,32 +191,33 @@ public class BleCommandManager implements VehicleEventRepository.VehicleEventLis
     }
 
     private void handleResult(String executedCommand, String result) {
-        // Ensure timeout runnable is removed so it doesn't trigger twice
         handler.removeCallbacks(connectionTimeoutRunnable);
 
-        long timeTaken = System.currentTimeMillis() - commandStartTime;
+        long timeTaken = commandStartTime > 0 ? (System.currentTimeMillis() - commandStartTime) : 0L;
         long timestamp = System.currentTimeMillis();
 
-        if (pendingMacAddress != null) {
-            // Log to database repository (success and even when failed / timed out)
-            CommandLogsRepository.getInstance(context).insertLog(
-                    pendingMacAddress,
-                    executedCommand,
-                    result,
-                    timestamp,
-                    timeTaken
-            );
-        }
-
-        if (activeCallback != null) {
-            CmdExecResultData resultPayload = new CmdExecResultData(executedCommand, result, timeTaken);
-            activeCallback.onCommandFinished(resultPayload);
-        }
+        final String targetMac = pendingMacAddress;
+        final CommandCallback callbackToInvoke = activeCallback;
 
         // Reset state
         pendingCommand = null;
         pendingMacAddress = null;
         commandStartTime = 0;
         activeCallback = null;
+
+        if (targetMac != null) {
+            commandExecutor.execute(() -> CommandLogsRepository.getInstance(context).insertLog(
+                    targetMac,
+                    executedCommand,
+                    result,
+                    timestamp,
+                    timeTaken
+            ));
+        }
+
+        if (callbackToInvoke != null) {
+            CmdExecResultData resultPayload = new CmdExecResultData(executedCommand, result, timeTaken);
+            handler.post(() -> callbackToInvoke.onCommandFinished(resultPayload));
+        }
     }
 }

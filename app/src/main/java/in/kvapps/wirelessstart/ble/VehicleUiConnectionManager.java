@@ -28,6 +28,7 @@ public class VehicleUiConnectionManager implements ConnectionStateRepository.OnC
 
     private final Map<String, ConnectionState> lastKnownStates = new HashMap<>();
     private final Map<String, Runnable> rssiTimeoutRunnables = new HashMap<>();
+    private volatile boolean isRegistered = false;
 
     public interface ConnectionLifecycleListener {
         void onServicesReady(Vehicle vehicle);
@@ -43,11 +44,13 @@ public class VehicleUiConnectionManager implements ConnectionStateRepository.OnC
     }
 
     public void register() {
+        isRegistered = true;
         ConnectionStateRepository.getInstance().addListener(this);
         VehicleEventRepository.getInstance().addListener(this);
     }
 
     public void unregister() {
+        isRegistered = false;
         ConnectionStateRepository.getInstance().removeListener(this);
         VehicleEventRepository.getInstance().removeListener(this);
         mainHandler.removeCallbacksAndMessages(null);
@@ -55,15 +58,21 @@ public class VehicleUiConnectionManager implements ConnectionStateRepository.OnC
     }
 
     /*
-    * Manages all the MainActivity UI States
-    * */
+     * Manages all the MainActivity UI States
+     */
     @Override
     public void onStateChanged(String macAddress, ConnectionStateRepository.DeviceConnectionState newState) {
-        // Ensure all state processing and UI updates run strictly on the Main Thread
-        mainHandler.post(() -> {
-            Vehicle vehicle = vehicleRepository.getVehicleByMac(macAddress);
+        if (!isRegistered || newState == null) return;
+
+        vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
+            if (!isRegistered) return;
+
             if (vehicle == null) {
-                listener.onLog("onStateChanged() -> Missing Vehicle object for MAC: " + macAddress);
+                mainHandler.post(() -> {
+                    if (isRegistered && listener != null) {
+                        listener.onLog("onStateChanged() -> Missing Vehicle object for MAC: " + macAddress);
+                    }
+                });
                 return;
             }
 
@@ -79,31 +88,45 @@ public class VehicleUiConnectionManager implements ConnectionStateRepository.OnC
     }
 
     /*
-     * Manages the vehicle connection events to trigger one time actions like initialization sequence, updating system-activity-log screen with CONN updates.
-     * */
+     * Manages the vehicle connection events to trigger one-time actions like initialization sequence,
+     * updating system-activity-log screen with CONN updates.
+     */
     @Override
     public void onVehicleEvent(String macAddress, VehicleEventType vehicleEventType, VehicleEventData vehicleEventData) {
-        mainHandler.post(() -> {
-            Vehicle vehicle = vehicleRepository.getVehicleByMac(macAddress);
+        if (!isRegistered || vehicleEventType == null) return;
+
+        vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
+            if (!isRegistered) return;
+
             if (vehicle == null) {
-                listener.onLog("onVehicleEvent() -> Missing Vehicle object for vehicleEventType: " + vehicleEventType + ", MAC: " + macAddress);
+                mainHandler.post(() -> {
+                    if (isRegistered && listener != null) {
+                        listener.onLog("onVehicleEvent() -> Missing Vehicle object for vehicleEventType: " + vehicleEventType + ", MAC: " + macAddress);
+                    }
+                });
                 return;
             }
 
             switch (vehicleEventType) {
                 case CONNECTION_SUCCESS:
-                    listener.onServicesReady(vehicle);
+                    if (listener != null) {
+                        listener.onServicesReady(vehicle);
+                    }
                     break;
                 case LINK_LOSS_DISCONNECT:
                     FeedbackUtils.triggerDisconnectVibrate(context);
-                    listener.onLog("[" + vehicle.getName() + "] Disconnected");
+                    if (listener != null) {
+                        listener.onLog("[" + vehicle.getName() + "] Disconnected");
+                    }
                     break;
                 case ENTERED_NEARBY:
                 case EXITED_NEARBY:
                     // Do nothing in MainActivity
                     break;
                 case POWER_RELAY_STATE_EVENT:
-                    vehicle.setPoweredOn(vehicleEventData.isPoweredOn());
+                    if (vehicleEventData != null) {
+                        vehicle.setPoweredOn(vehicleEventData.isPoweredOn());
+                    }
                     break;
                 default:
                     break;
@@ -140,13 +163,16 @@ public class VehicleUiConnectionManager implements ConnectionStateRepository.OnC
     }
 
     private void updateConnectionUi(Vehicle vehicle) {
-        vehicleAdapter.updateVehicleConnection(vehicle.getId(), vehicle.isConnected(), vehicle.getStatusText());
+        if (vehicleAdapter != null) {
+            vehicleAdapter.updateVehicleConnection(vehicle.getId(), vehicle.isConnected(), vehicle.getStatusText());
+        }
     }
 
     private void resetRssiTimeout(String macAddress) {
         cancelRssiTimeout(macAddress);
 
         Runnable timeoutRunnable = () -> {
+            if (!isRegistered) return;
             Log.i(TAG, "RSSI timeout reached for " + macAddress + ". Device likely out of range or powered off. Resetting to SCANNING.");
 
             ConnectionStateRepository.getInstance().updateState(macAddress, ConnectionState.SCANNING, "Scanning");

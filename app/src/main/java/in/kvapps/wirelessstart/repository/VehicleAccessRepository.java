@@ -1,8 +1,11 @@
 package in.kvapps.wirelessstart.repository;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,11 +24,17 @@ import in.kvapps.wirelessstart.model.VehicleAccessItem;
 public class VehicleAccessRepository {
     private static final String TAG = "VehicleAccessRepository";
 
+    @FunctionalInterface
+    public interface Callback<T> {
+        void onResult(@NonNull T result);
+    }
+
     private static volatile VehicleAccessRepository instance;
 
     private final VehicleAccessDao vehicleAccessDao;
     private final VehicleDao vehicleDao;
     private final ExecutorService executorService;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     public VehicleAccessRepository(@NonNull Context context) {
         Context appContext = context.getApplicationContext();
@@ -48,7 +57,7 @@ public class VehicleAccessRepository {
 
     // --- UI Mapping Helpers for AccountAccessActivity ---
 
-    public List<VehicleAccessItem> getAccessItems(@NonNull String ownerEmail) {
+    private List<VehicleAccessItem> getAccessItems(@NonNull String ownerEmail) {
         String normalizedEmail = normalizeEmail(ownerEmail);
         List<VehicleAccessEntity> entities = vehicleAccessDao.getVehiclesForOwner(normalizedEmail);
         List<VehicleAccessItem> items = new ArrayList<>();
@@ -75,7 +84,14 @@ public class VehicleAccessRepository {
         return items;
     }
 
-    public void saveAccessItems(@NonNull String ownerEmail, @NonNull List<VehicleAccessItem> items) {
+    public void getAccessItemsAsync(@NonNull String ownerEmail, @NonNull Callback<List<VehicleAccessItem>> callback) {
+        executorService.execute(() -> {
+            List<VehicleAccessItem> items = getAccessItems(ownerEmail);
+            mainHandler.post(() -> callback.onResult(items));
+        });
+    }
+
+    private void saveAccessItems(@NonNull String ownerEmail, @NonNull List<VehicleAccessItem> items) {
         String normalizedEmail = normalizeEmail(ownerEmail);
         long now = System.currentTimeMillis();
         List<VehicleAccessEntity> entities = new ArrayList<>();
@@ -104,6 +120,15 @@ public class VehicleAccessRepository {
         }
 
         vehicleAccessDao.upsertAll(entities);
+    }
+
+    public void saveAccessItemsAsync(@NonNull String ownerEmail, @NonNull List<VehicleAccessItem> items, @Nullable Runnable onComplete) {
+        executorService.execute(() -> {
+            saveAccessItems(ownerEmail, items);
+            if (onComplete != null) {
+                mainHandler.post(onComplete);
+            }
+        });
     }
 
     // --- Direct DAO Helpers ---

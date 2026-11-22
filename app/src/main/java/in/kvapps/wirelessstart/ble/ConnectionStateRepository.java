@@ -66,6 +66,38 @@ public class ConnectionStateRepository {
         updateState(macAddress, state, statusText, -999);
     }
 
+    // Only added for liveRssi on the VehicleCard
+    public void updateRssi(String macAddress, int rssi) {
+        if (macAddress == null) return;
+
+        DeviceConnectionState current = stateMap.get(macAddress);
+        if (current == null) {
+            current = new DeviceConnectionState(
+                    macAddress,
+                    ConnectionState.DISCONNECTED,
+                    ConnectionState.DISCONNECTED.getDisplayName(),
+                    0L,
+                    rssi
+            );
+        } else {
+            current = new DeviceConnectionState(
+                    current.getMacAddress(),
+                    current.getState(),
+                    current.getStatusText(),
+                    current.getConnectedAtTime(),
+                    rssi
+            );
+        }
+
+        stateMap.put(macAddress, current);
+
+        for (OnConnectionStateChangedListener listener : listeners) {
+            try {
+                listener.onStateChanged(macAddress, current);
+            } catch (Exception ignored) {}
+        }
+    }
+
     public void removeState(String macAddress) {
         if (macAddress == null) return;
 

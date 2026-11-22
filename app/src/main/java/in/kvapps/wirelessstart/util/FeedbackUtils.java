@@ -8,21 +8,26 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.os.SystemClock;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.util.Log;
 
 import androidx.core.app.NotificationCompat.*;
 
+import com.google.android.gms.wearable.MessageClient;
 import com.google.android.gms.wearable.Node;
 import com.google.android.gms.wearable.Wearable;
 import com.google.gson.Gson;
 
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.Collections;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
+import in.kvapps.wirelessstart.BuildConfig;
 import in.kvapps.wirelessstart.MainActivity;
 import in.kvapps.wirelessstart.R;
 import in.kvapps.wirelessstart.shared.Constants;
@@ -30,6 +35,14 @@ import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
 
 public class FeedbackUtils {
     private static final String VIBRATE_MESSAGE_PATH = Constants.VIBRATE_PATH;
+
+    private static final Gson GSON = new Gson();
+    private static final String TAG = "sendVehicleNearbyToWatch";
+
+    // Optional cache for connected watch nodes
+    private static volatile List<Node> cachedNodes = Collections.emptyList();
+    private static long lastNodeRefreshMs = 0L;
+    private static final long NODE_CACHE_TTL_MS = 10_000L;
 
     public static void triggerDoubleVibrate(Context context) {
         Vibrator vibrator;
@@ -54,16 +67,9 @@ public class FeedbackUtils {
      * @param hapticType Constants.HAPTIC_SUCCESS or Constants.HAPTIC_DISCONNECT
      */
     public static void sendHapticToWatch(Context context, String hapticType) {
-        byte[] payload = hapticType.getBytes();
-        Wearable.getNodeClient(context).getConnectedNodes().addOnSuccessListener(nodes -> {
-            for (Node node : nodes) {
-                Wearable.getMessageClient(context).sendMessage(
-                        node.getId(),
-                        VIBRATE_MESSAGE_PATH,
-                        payload
-                );
-            }
-        });
+        if (context == null || hapticType == null) return;
+        byte[] payload = hapticType.getBytes(StandardCharsets.UTF_8);
+        sendMessageToConnectedNodes(context, VIBRATE_MESSAGE_PATH, payload);
     }
 
     /**
@@ -94,15 +100,11 @@ public class FeedbackUtils {
      * @param resultPayload Constants.START_SUCCESS or Constants.START_FAILURE
      */
     public static void sendCmdResultAckToWatch(Context context, String resultPayload) {
-        byte[] payload = resultPayload != null ? resultPayload.getBytes() : new byte[0];
-        Wearable.getNodeClient(context).getConnectedNodes().addOnSuccessListener(nodes -> {
-            for (Node node : nodes) {
-                Wearable.getMessageClient(context).sendMessage(
-                        node.getId(),
-                        Constants.START_COMMAND_RESULT_PATH,
-                        payload);
-            }
-        });
+        if (context == null) return;
+        byte[] payload = resultPayload != null
+                ? resultPayload.getBytes(StandardCharsets.UTF_8)
+                : new byte[0];
+        sendMessageToConnectedNodes(context, Constants.START_COMMAND_RESULT_PATH, payload);
     }
 
     /**
@@ -112,21 +114,15 @@ public class FeedbackUtils {
      * @param payloadObj The VehicleNearbyPayload container object
      */
     public static void sendVehicleNearbyToWatch(Context context, VehicleNearbyPayload payloadObj) {
-        if (payloadObj == null) return;
+        if (context == null || payloadObj == null) return;
 
-        // Serialize the container object into a JSON string, then to bytes
-        Log.i("sendVehicleNearbyToWatch", "Triggered, vehicleName: " + payloadObj.getVehicleName() + ", Rssi: " + payloadObj.getRssi());
-        String jsonPayload = new Gson().toJson(payloadObj);
-        byte[] payload = jsonPayload.getBytes(StandardCharsets.UTF_8);
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, "sendVehicleNearbyToWatch triggered, vehicleName: "
+                    + payloadObj.getVehicleName() + ", Rssi: " + payloadObj.getRssi());
+        }
 
-        Wearable.getNodeClient(context).getConnectedNodes().addOnSuccessListener(nodes -> {
-            for (Node node : nodes) {
-                Wearable.getMessageClient(context).sendMessage(
-                        node.getId(),
-                        Constants.VEHICLE_NEARBY_PATH,
-                        payload);
-            }
-        });
+        byte[] payload = GSON.toJson(payloadObj).getBytes(StandardCharsets.UTF_8);
+        sendMessageToConnectedNodes(context, Constants.VEHICLE_NEARBY_PATH, payload);
     }
 
     public static void showConnectionNotification(Context context, boolean isConnected, long uptimeMillis,
@@ -223,6 +219,31 @@ public class FeedbackUtils {
             return String.format(Locale.getDefault(), "%dm %ds", minutes, secs);
         } else {
             return String.format(Locale.getDefault(), "%ds", secs);
+        }
+    }
+
+    private static void sendMessageToConnectedNodes(Context context, String path, byte[] payload) {
+        Context appContext = context.getApplicationContext();
+        long now = SystemClock.elapsedRealtime();
+        List<Node> currentCache = cachedNodes;
+
+        if (!currentCache.isEmpty() && (now - lastNodeRefreshMs) < NODE_CACHE_TTL_MS) {
+            dispatchToNodes(appContext, currentCache, path, payload);
+            return;
+        }
+
+        Wearable.getNodeClient(appContext).getConnectedNodes()
+                .addOnSuccessListener(nodes -> {
+                    cachedNodes = nodes;
+                    lastNodeRefreshMs = SystemClock.elapsedRealtime();
+                    dispatchToNodes(appContext, nodes, path, payload);
+                });
+    }
+
+    private static void dispatchToNodes(Context appContext, List<Node> nodes, String path, byte[] payload) {
+        MessageClient messageClient = Wearable.getMessageClient(appContext);
+        for (int i = 0, size = nodes.size(); i < size; i++) {
+            messageClient.sendMessage(nodes.get(i).getId(), path, payload);
         }
     }
 }

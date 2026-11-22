@@ -1,13 +1,19 @@
 package in.kvapps.wirelessstart.repository;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.Transformations;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import in.kvapps.wirelessstart.BuildConfig;
 import in.kvapps.wirelessstart.db.AppDatabase;
@@ -18,11 +24,92 @@ import in.kvapps.wirelessstart.model.VehicleWithSettings;
 import in.kvapps.wirelessstart.util.VehicleUtils;
 
 public class VehicleRepository {
+
+    @FunctionalInterface
+    public interface Callback<T> {
+        void onResult(@Nullable T result);
+    }
+
     private final AppDatabase db;
+    private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     public VehicleRepository(Context context) {
         db = AppDatabase.getInstance(context);
     }
+
+    // ==========================================
+    // ASYNC HELPERS FOR UI / MAIN-THREAD CALLERS
+    // ==========================================
+
+    public void runOnDbThread(@NonNull Runnable task) {
+        dbExecutor.execute(task);
+    }
+
+    private <T> void postResult(@Nullable Callback<T> callback, @Nullable T result) {
+        if (callback == null) return;
+        mainHandler.post(() -> callback.onResult(result));
+    }
+
+    public void getAllVehiclesAsync(@NonNull Callback<List<Vehicle>> callback) {
+        dbExecutor.execute(() -> postResult(callback, getAllVehicles()));
+    }
+
+    public void getDefaultVehicleAsync(@NonNull Callback<Vehicle> callback) {
+        dbExecutor.execute(() -> postResult(callback, getDefaultVehicle()));
+    }
+
+    public void setDefaultVehicleAsync(@Nullable String vehicleId, @Nullable Runnable onComplete) {
+        dbExecutor.execute(() -> {
+            if (vehicleId != null) {
+                setDefaultVehicle(vehicleId);
+            }
+            if (onComplete != null) {
+                mainHandler.post(onComplete);
+            }
+        });
+    }
+
+    public void getVehicleByMacAsync(@Nullable String macAddress, @NonNull Callback<Vehicle> callback) {
+        dbExecutor.execute(() -> postResult(callback, getVehicleByMac(macAddress)));
+    }
+
+    public void getAllTargetMacAddressesAsync(@NonNull Callback<List<String>> callback) {
+        dbExecutor.execute(() -> postResult(callback, getAllTargetMacAddresses()));
+    }
+
+    public void addVehicleWithSettingsAsync(
+            @NonNull String name,
+            @NonNull String mac,
+            int defaultStartMs,
+            int defaultStopMs,
+            @Nullable Callback<String> callback
+    ) {
+        dbExecutor.execute(() -> {
+            String id = addVehicleWithSettings(name, mac, defaultStartMs, defaultStopMs);
+            postResult(callback, id);
+        });
+    }
+
+    public void saveVehicleConfigSettingsAsync(
+            @NonNull String vehicleId,
+            boolean startEn,
+            boolean stopEn,
+            boolean powerEn,
+            boolean supportsAck,
+            @Nullable Runnable onComplete
+    ) {
+        dbExecutor.execute(() -> {
+            saveVehicleConfigSettings(vehicleId, startEn, stopEn, powerEn, supportsAck);
+            if (onComplete != null) {
+                mainHandler.post(onComplete);
+            }
+        });
+    }
+
+    // ==========================================
+    // SYNCHRONOUS METHODS (Keep for usage using background thread)
+    // ==========================================
 
     public List<Vehicle> getAllVehicles() {
         return db.vehicleDao().getAllVehicles();
@@ -54,10 +141,6 @@ public class VehicleRepository {
     public Vehicle getVehicleById(String vehicleId) {
         return db.vehicleDao().getVehicleById(vehicleId);
     }
-
-    // ==========================================
-    // NEW METHODS FOR DEFAULT VEHICLE MANAGEMENT
-    // ==========================================
 
     /**
      * Fetches the designated default vehicle. If none is explicitly marked,
@@ -96,8 +179,6 @@ public class VehicleRepository {
         return macs;
     }
 
-    // ==========================================
-
     /**
      * Fetches settings for a specific vehicle.
      */
@@ -106,7 +187,7 @@ public class VehicleRepository {
     }
 
     // Handles adding vehicle + default settings together cleanly
-    public String addVehicleWithSettings(String name, String mac, int defaultStartMs, int defaultStopMs) {
+    private String addVehicleWithSettings(String name, String mac, int defaultStartMs, int defaultStopMs) {
         String vehicleId = String.valueOf(System.currentTimeMillis());
 
         Vehicle vehicle = new Vehicle(vehicleId, name, mac);
@@ -138,7 +219,7 @@ public class VehicleRepository {
         }
     }
 
-    public void saveVehicleConfigSettings(String vehicleId, boolean startEn, boolean stopEn, boolean powerEn, boolean supportsAck) {
+    private void saveVehicleConfigSettings(String vehicleId, boolean startEn, boolean stopEn, boolean powerEn, boolean supportsAck) {
         VehicleSettings settings = db.vehicleSettingsDao().getSettingsForVehicle(vehicleId);
         if (settings != null) {
             settings.setStartEngineEnabled(startEn);
@@ -193,7 +274,7 @@ public class VehicleRepository {
         return thresholdMap;
     }
 
-    public int getDisconnectThreshold(String macAddress) {
+    private int getDisconnectThreshold(String macAddress) {
         if (macAddress == null) return -999; // Default fallback
         Vehicle vehicle = db.vehicleDao().getVehicleByMac(macAddress);
         if (vehicle != null) {
@@ -205,7 +286,7 @@ public class VehicleRepository {
         return -999; // Default fallback if settings aren't found
     }
 
-    public int getConnectThreshold(String macAddress) {
+    private int getConnectThreshold(String macAddress) {
         if (macAddress == null) return -55; // Default fallback
         Vehicle vehicle = db.vehicleDao().getVehicleByMac(macAddress);
         if (vehicle != null) {
@@ -216,4 +297,46 @@ public class VehicleRepository {
         }
         return -55; // Default fallback if settings aren't found
     }
+
+    public void getConnectThresholdAsync(@Nullable String macAddress, @NonNull Callback<Integer> callback) {
+        dbExecutor.execute(() -> postResult(callback, getConnectThreshold(macAddress)));
+    }
+
+    public void getDisconnectThresholdAsync(@Nullable String macAddress, @NonNull Callback<Integer> callback) {
+        dbExecutor.execute(() -> postResult(callback, getDisconnectThreshold(macAddress)));
+    }
+    public static class ThresholdPair {
+        @Nullable public final Integer connectThreshold;
+        @Nullable public final Integer disconnectThreshold;
+
+        public ThresholdPair(@Nullable Integer connectThreshold, @Nullable Integer disconnectThreshold) {
+            this.connectThreshold = connectThreshold;
+            this.disconnectThreshold = disconnectThreshold;
+        }
+    }
+
+    public void getAllVehicleThresholdsAsync(@NonNull Callback<Map<String, ThresholdPair>> callback) {
+        dbExecutor.execute(() -> {
+            Map<String, ThresholdPair> result = new HashMap<>();
+            List<Vehicle> vehicles = getAllVehicles();
+            if (vehicles != null) {
+                for (Vehicle vehicle : vehicles) {
+                    if (vehicle != null && vehicle.getMacAddress() != null) {
+                        VehicleSettings settings = getSettingsForVehicle(vehicle.getId());
+                        if (settings != null) {
+                            result.put(
+                                    vehicle.getMacAddress(),
+                                    new ThresholdPair(
+                                            settings.getConnectRssiThreshold(),
+                                            settings.getDisconnectRssiThreshold()
+                                    )
+                            );
+                        }
+                    }
+                }
+            }
+            postResult(callback, result);
+        });
+    }
+
 }

@@ -5,6 +5,9 @@ import static in.kvapps.wirelessstart.enums.VehicleEventType.*;
 import android.content.Context;
 import android.util.Log;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import in.kvapps.wirelessstart.MyApplication;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.dto.VehicleEventData;
@@ -17,16 +20,16 @@ public class BackgroundVehicleEventManager implements VehicleEventRepository.Veh
     private static BackgroundVehicleEventManager instance;
 
     private final Context context;
-    private BleManager bleManager;
+    private final BleManager bleManager;
     private final VehicleRepository vehicleRepository;
-    private PreferenceManager preferenceManager;
+    private final PreferenceManager preferenceManager;
 
     private BackgroundVehicleEventManager(Context context) {
         this.context = context.getApplicationContext();
         MyApplication app = (MyApplication) this.context;
         this.bleManager = app.getBleManager();
         this.vehicleRepository = app.getVehicleRepository();
-        preferenceManager = app.getPreferenceManager();
+        this.preferenceManager = app.getPreferenceManager();
         // Register permanently at the application level
         VehicleEventRepository.getInstance().addListener(this);
     }
@@ -40,17 +43,32 @@ public class BackgroundVehicleEventManager implements VehicleEventRepository.Veh
 
     @Override
     public void onVehicleEvent(String macAddress, VehicleEventType vehicleEventType, VehicleEventData vehicleEventData) {
-        Vehicle vehicle = vehicleRepository.getVehicleByMac(macAddress);
-        if (vehicle == null) {
-            Log.w(TAG, "Missing Vehicle object for event: " + vehicleEventType + ", MAC: " + macAddress);
+        if (vehicleEventType == null) {
+            return;
+        }
+        if (vehicleRepository == null) {
+            Log.w(TAG, "VehicleRepository unavailable for event: " + vehicleEventType + ", MAC: " + macAddress);
             return;
         }
 
+        vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
+            if (vehicle == null) {
+                Log.w(TAG, "Missing Vehicle object for event: " + vehicleEventType + ", MAC: " + macAddress);
+                return;
+            }
+
+            handleResolvedVehicleEvent(macAddress, vehicleEventType, vehicle);
+        });
+    }
+
+    private void handleResolvedVehicleEvent(@Nullable String macAddress,
+                                            @NonNull VehicleEventType vehicleEventType,
+                                            @NonNull Vehicle vehicle) {
         switch (vehicleEventType) {
             case CLOSEST_VEHICLE_CHANGED:
                 // This now executes reliably even when the phone is in your pocket!
-                vehicleRepository.setDefaultVehicle(vehicle.getId());
-                Log.i(TAG, "Default vehicle automatically updated to: " + vehicle.getName());
+                vehicleRepository.setDefaultVehicleAsync(vehicle.getId(), () ->
+                        Log.i(TAG, "Default vehicle automatically updated to: " + vehicle.getName()));
                 break;
 
             case LINK_LOSS_DISCONNECT:
@@ -62,11 +80,13 @@ public class BackgroundVehicleEventManager implements VehicleEventRepository.Veh
                 break;
 
             case DISCONNECT_THRESHOLD_EXCEEDED:
-                String vehicleName = (vehicle != null) ? vehicle.getName() : macAddress;
+                String vehicleName = vehicle.getName() != null ? vehicle.getName() : macAddress;
                 Log.w(TAG, "Force disconnecting [" + vehicleName + "] due to persistent low RSSI threshold breach.");
 
                 // Command BleManager to drop the gatt connection cleanly
-                bleManager.disconnect(macAddress);
+                if (bleManager != null && macAddress != null) {
+                    bleManager.disconnect(macAddress);
+                }
                 break;
 
             default:
@@ -74,12 +94,15 @@ public class BackgroundVehicleEventManager implements VehicleEventRepository.Veh
         }
     }
 
-    private void startOnConnectInitSequence(String macAddress) {
-        BleDeviceSession session = bleManager.getSession(macAddress);
+    private void startOnConnectInitSequence(@Nullable String macAddress) {
+        if (bleManager == null || macAddress == null) {
+            return;
+        }
 
+        BleDeviceSession session = bleManager.getSession(macAddress);
         if (session != null) {
-            boolean savedTelemetryState = preferenceManager.isTelemetryEnabled();
-            boolean savedFailSafeState = preferenceManager.isFailSafeEnabled();
+            boolean savedTelemetryState = preferenceManager != null && preferenceManager.isTelemetryEnabled();
+            boolean savedFailSafeState = preferenceManager != null && preferenceManager.isFailSafeEnabled();
 
             session.syncInitializationSequence(
                     session::sendAutoTimeSync,

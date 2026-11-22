@@ -15,8 +15,8 @@ android {
         applicationId "in.kvapps.wirelessstart"
         minSdk 26
         targetSdk 36
-        versionCode 10
-        versionName "4.2"
+        versionCode 11
+        versionName "4.3"
         // Read from local.properties using Groovy syntax
         Properties properties = new Properties()
         if (project.rootProject.file('local.properties').exists()) {

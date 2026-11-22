@@ -136,27 +136,39 @@ public class PhoneMessageListenerService extends WearableListenerService {
     }
 
     private void handleVehicleNearbyMessage(MessageEvent messageEvent) {
-        Log.d(TAG, "Vehicle nearby message received from phone.");
         try {
             String jsonPayload = new String(messageEvent.getData(), StandardCharsets.UTF_8);
             VehicleNearbyPayload nearbyVehicle = new Gson().fromJson(jsonPayload, VehicleNearbyPayload.class);
+//            if (nearbyVehicle != null) {
+//                Log.d(TAG, "NearbyVehicle details -> "
+//                        + ", vehicleName=" + nearbyVehicle.getVehicleName()
+//                        + ", rssi=" + nearbyVehicle.getRssi()
+//                        + ", enteredNearby=" + nearbyVehicle.isEnteredNearby());
+//            } else {
+//                Log.w(TAG, "Parsed nearbyVehicle is null");
+//            }
 
             // Check if payload is valid, connected,
             // If enteredNearby is true and received within the last 2 seconds -> Start the NearbyVehiclePulse Animation
             // else enteredNearby is false -> Notify to stop the NearbyVehiclePulse Animation
             if (nearbyVehicle != null && nearbyVehicle.isConnected()) {
-                Log.d(TAG, "Nearby Vehicle: " + nearbyVehicle.getVehicleName() + " (RSSI: " + nearbyVehicle.getRssi() + ")");
                 long currentTime = System.currentTimeMillis();
-                if (nearbyVehicle.isEnteredNearby() && (currentTime - nearbyVehicle.getTimestamp() <= 2000L)) {
+                long ageMs = currentTime - nearbyVehicle.getTimestamp();
+                if (nearbyVehicle.isEnteredNearby() && (ageMs <= 4000L)) {
+                    Log.d(TAG, "Nearby Vehicle: " + nearbyVehicle.getVehicleName()
+                            + " (RSSI: " + nearbyVehicle.getRssi() + ", ageMs: " + ageMs + ")");
                     // Trigger animation activity on connection
                     Intent intent = new Intent(this, NearbyVehicleActivity.class);
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                     startActivity(intent);
                 } else if (!nearbyVehicle.isEnteredNearby()) {
-                    NearbyVehicleEventBus.notifyStopPulseEffect();
+                    Log.d(TAG, "Nearby Vehicle: enteredNearby is false (ageMs: " + ageMs + ")");
+//                NearbyVehicleEventBus.notifyStopPulseEffect();
+                } else {
+                    Log.d(TAG, "Vehicle nearby event ignored: stale timestamp (ageMs: " + ageMs + ")");
                 }
             } else {
-                Log.d(TAG, "Vehicle nearby event ignored: either null, disconnected, or expired (>2s old).");
+                Log.d(TAG, "Vehicle nearby event ignored: either null or disconnected.");
             }
         } catch (Exception e) {
             Log.e(TAG, "Failed to parse vehicle nearby payload", e);

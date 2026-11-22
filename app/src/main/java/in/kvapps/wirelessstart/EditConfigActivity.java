@@ -1,17 +1,14 @@
 package in.kvapps.wirelessstart;
 
-import android.bluetooth.BluetoothDevice;
-import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
-import android.util.Log;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -20,27 +17,25 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.slider.Slider;
-import com.google.android.material.textfield.TextInputEditText;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import in.kvapps.wirelessstart.adapter.VehicleConfigAdapter;
 import in.kvapps.wirelessstart.ble.BleManager;
-import in.kvapps.wirelessstart.ble.ConfigScanHelper;
 import in.kvapps.wirelessstart.ble.ConnectionStateRepository;
 import in.kvapps.wirelessstart.ble.VehicleDistanceManager;
 import in.kvapps.wirelessstart.data.PreferenceManager;
-import in.kvapps.wirelessstart.enums.AccessStatus;
 import in.kvapps.wirelessstart.enums.VehicleControlType;
 import in.kvapps.wirelessstart.model.AccountAccessEntity;
 import in.kvapps.wirelessstart.model.Vehicle;
-import in.kvapps.wirelessstart.model.VehicleAccessEntity;
 import in.kvapps.wirelessstart.model.VehicleSettings;
 import in.kvapps.wirelessstart.repository.AccountAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
-import in.kvapps.wirelessstart.util.VehicleCloudSync;
 
 public class EditConfigActivity extends AppCompatActivity {
     private static final String TAG = "EditConfigActivity";
@@ -64,6 +59,9 @@ public class EditConfigActivity extends AppCompatActivity {
     private AccountAccessRepository accountAccessRepository;
     private VehicleAccessRepository vehicleAccessRepository;
 
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
     private String selectedVehicleId = null;
 
     // Slider defaults & constraints
@@ -81,7 +79,7 @@ public class EditConfigActivity extends AppCompatActivity {
         initViews();
         setupResourcesData();
         setupVehicleRecyclerView();
-        loadInitialSelection();
+        loadInitialVehiclesAndSelection();
         setupListeners();
     }
 
@@ -119,7 +117,6 @@ public class EditConfigActivity extends AppCompatActivity {
     }
 
     private void setupListeners() {
-//        btnSave.setOnClickListener(v -> saveNewVehicleConfiguration()); //    TODO: Marked for deletion
         btnAddVehicle.setOnClickListener(v -> {
             Intent intent = new Intent(this, AccountAccessActivity.class);
             startActivity(intent);
@@ -159,15 +156,22 @@ public class EditConfigActivity extends AppCompatActivity {
 
     private void setupVehicleRecyclerView() {
         recyclerViewVehicles.setLayoutManager(new LinearLayoutManager(this));
-        List<Vehicle> vehicles = vehicleRepository.getAllVehiclesWithLiveState(TAG);
 
-        vehicleConfigAdapter = new VehicleConfigAdapter(vehicles, selectedVehicleId, new VehicleConfigAdapter.OnVehicleActionListener() {
+        vehicleConfigAdapter = new VehicleConfigAdapter(Collections.emptyList(), selectedVehicleId, new VehicleConfigAdapter.OnVehicleActionListener() {
             @Override
             public void onSelect(Vehicle vehicle) {
-                vehicleRepository.setDefaultVehicle(vehicle.getId());
-                onVehicleSelected(vehicle);
-                btnSaveSettings.setVisibility(View.VISIBLE); // Restore bottom save button
-                setResult(RESULT_OK);
+                ioExecutor.execute(() -> {
+                    vehicleRepository.setDefaultVehicle(vehicle.getId());
+                    List<Vehicle> updatedList = vehicleRepository.getAllVehiclesWithLiveState(TAG);
+                    VehicleSettings settings = vehicleRepository.getSettingsForVehicle(vehicle.getId());
+
+                    mainHandler.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        applyVehicleSelectionUi(vehicle, updatedList, settings);
+                        btnSaveSettings.setVisibility(View.VISIBLE);
+                        setResult(RESULT_OK);
+                    });
+                });
             }
 
             @Override
@@ -179,58 +183,119 @@ public class EditConfigActivity extends AppCompatActivity {
         recyclerViewVehicles.setAdapter(vehicleConfigAdapter);
     }
 
-    private void loadInitialSelection() {
-        Vehicle selectedVehicle = vehicleRepository.getDefaultVehicle();
-        if (selectedVehicle != null) {
-            onVehicleSelected(selectedVehicle);
-        }
+    private void loadInitialVehiclesAndSelection() {
+        ioExecutor.execute(() -> {
+            List<Vehicle> vehicles = vehicleRepository.getAllVehiclesWithLiveState(TAG);
+            Vehicle initialVehicle = vehicleRepository.getDefaultVehicle();
+            if (initialVehicle == null && vehicles != null && !vehicles.isEmpty()) {
+                initialVehicle = vehicles.get(0);
+            }
+
+            VehicleSettings settings = (initialVehicle != null)
+                    ? vehicleRepository.getSettingsForVehicle(initialVehicle.getId())
+                    : null;
+
+            final Vehicle targetVehicle = initialVehicle;
+            final List<Vehicle> finalVehicles = vehicles != null ? vehicles : Collections.emptyList();
+
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                vehicleConfigAdapter.updateData(finalVehicles, targetVehicle != null ? targetVehicle.getId() : null);
+                if (targetVehicle != null) {
+                    applyVehicleSelectionUi(targetVehicle, finalVehicles, settings);
+                }
+            });
+        });
     }
 
     private void deleteVehicle(Vehicle vehicle) {
-        List<Vehicle> currentList = vehicleRepository.getAllVehicles();
-        if (currentList.size() <= 1) {
-            Toast.makeText(this, "Cannot delete the last remaining vehicle", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        Vehicle defaultVehicle = vehicleRepository.getDefaultVehicle();
-        if (defaultVehicle != null && defaultVehicle.getId().equals(vehicle.getId())) {
-            Toast.makeText(this, "Cannot delete the Active vehicle", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        if (bleManager.isConnected(vehicle.getMacAddress())) {
-            bleManager.disconnect(vehicle.getMacAddress());
-        }
-        vehicleRepository.deleteVehicle(vehicle);
-
-        if (vehicleAccessRepository != null) {
-            AccountAccessEntity activeAccount = accountAccessRepository.getActiveAccount();
-            if (activeAccount != null) {
-                vehicleAccessRepository.deleteAccessForVehicle(activeAccount.getEmail(), vehicle.getId());
+        ioExecutor.execute(() -> {
+            List<Vehicle> currentList = vehicleRepository.getAllVehicles();
+            if (currentList == null || currentList.size() <= 1) {
+                mainHandler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(this, "Cannot delete the last remaining vehicle", Toast.LENGTH_SHORT).show();
+                    }
+                });
+                return;
             }
-        }
 
-        bleManager.refreshVehiclesScan();
-        ConnectionStateRepository.getInstance().removeState(vehicle.getMacAddress());
+            Vehicle defaultVehicle = vehicleRepository.getDefaultVehicle();
+            if (defaultVehicle != null && defaultVehicle.getId().equals(vehicle.getId())) {
+                mainHandler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(this, "Cannot delete the Active vehicle", Toast.LENGTH_SHORT).show();
+                    }
+                });
+                return;
+            }
 
-        List<Vehicle> updatedList = vehicleRepository.getAllVehiclesWithLiveState(TAG);
-        vehicleConfigAdapter.updateData(updatedList, selectedVehicleId);
-        btnSaveSettings.setVisibility(View.VISIBLE); // Ensure button is restored
-        Toast.makeText(this, "Vehicle deleted", Toast.LENGTH_SHORT).show();
+            vehicleRepository.deleteVehicle(vehicle);
 
-        if (!updatedList.isEmpty()) {
-            onVehicleSelected(updatedList.get(0));
-        }
-        setResult(RESULT_OK);
+            if (vehicleAccessRepository != null && accountAccessRepository != null) {
+                AccountAccessEntity activeAccount = accountAccessRepository.getActiveAccount();
+                if (activeAccount != null) {
+                    vehicleAccessRepository.deleteAccessForVehicle(activeAccount.getEmail(), vehicle.getId());
+                }
+            }
+
+            List<Vehicle> updatedList = vehicleRepository.getAllVehiclesWithLiveState(TAG);
+            Vehicle nextSelection = (updatedList != null && !updatedList.isEmpty()) ? updatedList.get(0) : null;
+            VehicleSettings nextSettings = (nextSelection != null)
+                    ? vehicleRepository.getSettingsForVehicle(nextSelection.getId())
+                    : null;
+
+            final List<Vehicle> finalList = updatedList != null ? updatedList : Collections.emptyList();
+
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+
+                if (bleManager != null && bleManager.isConnected(vehicle.getMacAddress())) {
+                    bleManager.disconnect(vehicle.getMacAddress());
+                }
+                if (bleManager != null) {
+                    bleManager.refreshVehiclesScan();
+                }
+                ConnectionStateRepository.getInstance().removeState(vehicle.getMacAddress());
+
+                if (nextSelection != null) {
+                    applyVehicleSelectionUi(nextSelection, finalList, nextSettings);
+                } else {
+                    selectedVehicleId = null;
+                    vehicleConfigAdapter.updateData(finalList, null);
+                }
+
+                btnSaveSettings.setVisibility(View.VISIBLE);
+                Toast.makeText(this, "Vehicle deleted", Toast.LENGTH_SHORT).show();
+                setResult(RESULT_OK);
+            });
+        });
     }
 
     private void onVehicleSelected(Vehicle vehicle) {
+        if (vehicle == null) return;
+        ioExecutor.execute(() -> {
+            List<Vehicle> updatedList = vehicleRepository.getAllVehiclesWithLiveState(TAG);
+            VehicleSettings settings = vehicleRepository.getSettingsForVehicle(vehicle.getId());
+            final List<Vehicle> finalList = updatedList != null ? updatedList : Collections.emptyList();
+
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                applyVehicleSelectionUi(vehicle, finalList, settings);
+            });
+        });
+    }
+
+    private void applyVehicleSelectionUi(Vehicle vehicle, List<Vehicle> vehicles, VehicleSettings settings) {
         selectedVehicleId = vehicle.getId();
         tvSelectedVehicleName.setText(vehicle.getName());
-        vehicleConfigAdapter.updateData(vehicleRepository.getAllVehiclesWithLiveState(TAG), selectedVehicleId);
+        vehicleConfigAdapter.updateData(vehicles, selectedVehicleId);
 
-        VehicleSettings settings = vehicleRepository.getSettingsForVehicle(selectedVehicleId);
+        if (settings == null) {
+            updateSaveSettingsButtonState();
+            return;
+        }
+
         VehicleControlType controlType = VehicleControlType.valueOf(settings.getControlType());
         boolean isStartEnabled = settings.isStartEngineEnabled() && VehicleControlType.START_STOP.equals(controlType);
         boolean isStopEnabled = settings.isStopEngineEnabled() && VehicleControlType.START_STOP.equals(controlType);
@@ -265,75 +330,63 @@ public class EditConfigActivity extends AppCompatActivity {
         updateSaveSettingsButtonState();
     }
 
-//    TODO: Marked for deletion
-//    private void saveNewVehicleConfiguration() {
-//        String name = inputName.getText() != null ? inputName.getText().toString().trim() : "";
-//        String mac = inputMac.getText() != null ? inputMac.getText().toString().trim() : "";
-//
-//        if (name.isEmpty() || mac.isEmpty()) {
-//            Toast.makeText(this, "Please fill in all fields", Toast.LENGTH_SHORT).show();
-//            return;
-//        }
-//
-//        if (vehicleRepository.getAllVehicles().size() >= 2) {
-//            Toast.makeText(this, "Maximum limit of 2 vehicles reached.", Toast.LENGTH_LONG).show();
-//            return;
-//        }
-//
-//        String newVehicleId = vehicleRepository.addVehicleWithSettings(name, mac, (int) startSliderDefault, (int) stopSliderDefault);
-//        Toast.makeText(this, "New Vehicle Added!", Toast.LENGTH_SHORT).show();
-//
-//        List<Vehicle> updatedList = vehicleRepository.getAllVehiclesWithLiveState(TAG);
-//        vehicleConfigAdapter.updateData(updatedList, newVehicleId);
-//
-//        Vehicle addedObj = vehicleRepository.getVehicleById(newVehicleId);
-//        if (addedObj != null) {
-//            onVehicleSelected(addedObj);
-//        }
-//
-//        hideKeyboard();
-//        cardActiveConfig.setVisibility(View.GONE);
-//        cardVehicleSettings.setVisibility(View.VISIBLE);
-//        btnSaveSettings.setVisibility(View.VISIBLE); // Restore bottom save button
-//
-//        Intent resultIntent = new Intent();
-//        resultIntent.putExtra("EXTRA_NEW_VEHICLE_ID", newVehicleId);
-//        setResult(RESULT_OK, resultIntent);
-//    }
-
     private void saveVehicleSettings() {
         if (selectedVehicleId == null) {
             Toast.makeText(this, "No vehicle selected", Toast.LENGTH_SHORT).show();
             return;
         }
 
-        VehicleSettings currentSettings = vehicleRepository.getSettingsForVehicle(selectedVehicleId);
-        int startMs = (layoutStartPulseContainer.getVisibility() == View.VISIBLE) ?
-                (int) sliderStart.getValue() : (currentSettings != null ? currentSettings.getStartPulseDuration() : (int) startSliderDefault);
-        int stopMs = (layoutStopPulseContainer.getVisibility() == View.VISIBLE) ?
-                (int) sliderStop.getValue() : (currentSettings != null ? currentSettings.getStopPulseDuration() : (int) stopSliderDefault);
+        final String targetVehicleId = selectedVehicleId;
+        final boolean startVisible = layoutStartPulseContainer.getVisibility() == View.VISIBLE;
+        final boolean stopVisible = layoutStopPulseContainer.getVisibility() == View.VISIBLE;
+        final int startSliderVal = (int) sliderStart.getValue();
+        final int stopSliderVal = (int) sliderStop.getValue();
+        final int connectRssi = (int) sliderConnectRssi.getValue();
+        final int disconnectRssi = (int) sliderDisconnectRssi.getValue();
 
-        int connectRssi = (int) sliderConnectRssi.getValue();
-        int disconnectRssi = (int) sliderDisconnectRssi.getValue();
+        ioExecutor.execute(() -> {
+            VehicleSettings currentSettings = vehicleRepository.getSettingsForVehicle(targetVehicleId);
+            int startMs = startVisible
+                    ? startSliderVal
+                    : (currentSettings != null ? currentSettings.getStartPulseDuration() : (int) startSliderDefault);
+            int stopMs = stopVisible
+                    ? stopSliderVal
+                    : (currentSettings != null ? currentSettings.getStopPulseDuration() : (int) stopSliderDefault);
 
-        vehicleRepository.saveVehicleSettings(selectedVehicleId, startMs, stopMs, connectRssi, disconnectRssi);
+            vehicleRepository.saveVehicleSettings(targetVehicleId, startMs, stopMs, connectRssi, disconnectRssi);
 
-        VehicleDistanceManager.getInstance().clearAllVehicleCacheData();
-        bleManager.refreshVehiclesScan();
+            var vehicle = vehicleRepository.getVehicleById(targetVehicleId);
+            // Update the cache threshold value
+            if (vehicle != null) {
+                VehicleDistanceManager.getInstance().preloadVehicleThresholds(
+                        vehicle.getMacAddress(), connectRssi, disconnectRssi
+                );
+            }
 
-        initialStartValue = sliderStart.getValue();
-        initialStopValue = sliderStop.getValue();
-        initialConnectRssiValue = sliderConnectRssi.getValue();
-        initialDisconnectRssiValue = sliderDisconnectRssi.getValue();
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
 
-        updateSaveSettingsButtonState();
-        Toast.makeText(this, "Vehicle settings saved!", Toast.LENGTH_SHORT).show();
-        setResult(RESULT_OK);
+                if (bleManager != null) {
+                    bleManager.refreshVehiclesScan();
+                }
+
+                initialStartValue = sliderStart.getValue();
+                initialStopValue = sliderStop.getValue();
+                initialConnectRssiValue = sliderConnectRssi.getValue();
+                initialDisconnectRssiValue = sliderDisconnectRssi.getValue();
+
+                updateSaveSettingsButtonState();
+                Toast.makeText(this, "Vehicle settings saved!", Toast.LENGTH_SHORT).show();
+                setResult(RESULT_OK);
+            });
+        });
     }
 
     @Override
-    protected void onPause() {
-        super.onPause();
+    protected void onDestroy() {
+        super.onDestroy();
+        mainHandler.removeCallbacksAndMessages(null);
+        ioExecutor.shutdown();
     }
 
     // --- Helpers ---

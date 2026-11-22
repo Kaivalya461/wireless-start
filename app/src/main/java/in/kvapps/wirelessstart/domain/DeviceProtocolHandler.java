@@ -1,6 +1,5 @@
 package in.kvapps.wirelessstart.domain;
 
-import static in.kvapps.wirelessstart.enums.VehicleEventType.ENTERED_NEARBY;
 import static in.kvapps.wirelessstart.enums.VehicleEventType.POWER_RELAY_STATE_EVENT;
 
 import android.content.Context;

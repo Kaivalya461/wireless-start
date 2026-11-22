@@ -81,15 +81,29 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
                     s1.isStopEngineEnabled() == s2.isStopEngineEnabled() &&
                     s1.isPowerSwitchEnabled() == s2.isPowerSwitchEnabled());
 
-            return v1.isConnected() == v2.isConnected() &&
+            return v1.isDefault() == v2.isDefault() &&
+                    v1.isConnected() == v2.isConnected() &&
                     v1.isBusy() == v2.isBusy() &&
-                    // NOTE: v1.isDefault() is intentionally excluded here
-                    // so DiffUtil triggers a payload update instead of a full re-bind!
                     v1.isPoweredOn() == v2.isPoweredOn() &&
                     Objects.equals(v1.getName(), v2.getName()) &&
                     Objects.equals(v1.getVoltage(), v2.getVoltage()) &&
                     Objects.equals(v1.getStatusText(), v2.getStatusText()) &&
                     areSettingsSame;
+        }
+
+        @Override
+        public Object getChangePayload(@NonNull VehicleWithSettings oldItem, @NonNull VehicleWithSettings newItem) {
+            Vehicle v1 = oldItem.getVehicle();
+            Vehicle v2 = newItem.getVehicle();
+            if (v1 == null || v2 == null) return null;
+
+            if (v1.isDefault() != v2.isDefault() || v1.isConnected() != v2.isConnected()) {
+                return PAYLOAD_GLOW;
+            }
+            if (!Objects.equals(v1.getVoltage(), v2.getVoltage())) {
+                return PAYLOAD_VOLTAGE;
+            }
+            return null;
         }
     };
 

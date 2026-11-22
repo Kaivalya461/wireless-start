@@ -69,7 +69,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     private BleCommandManager bleCommandManager;
     private boolean isTelemetryEnabled = false;
     private static boolean isAppInForeground = false;
-    private Vehicle selectedVehicle;
     private final Set<String> pendingFirstTimeConfigVehicles = new HashSet<>();
     private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
 
@@ -97,7 +96,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     private final ActivityResultLauncher<Intent> editConfigLauncher =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
                 if (result.getResultCode() == RESULT_OK) {
-                    selectedVehicle = vehicleRepository.getDefaultVehicle();
                     onLog("Vehicle Configuration updated.");
                 }
             });
@@ -155,15 +153,15 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
                         }
                     });
 
-                    // 2. Perform targeted UI update on the main thread using payloads
+                    // 2. Perform targeted UI update on the main thread when foregrounded
+                    if (!isAppInForeground) return;
                     runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
                         List<VehicleWithSettings> currentList = vehicleAdapter.getCurrentList();
                         for (int i = 0; i < currentList.size(); i++) {
                             VehicleWithSettings item = currentList.get(i);
                             if (item.getVehicle() != null && mac.equalsIgnoreCase(item.getVehicle().getMacAddress())) {
                                 item.getVehicle().setVoltage(String.format(Locale.getDefault(), "%.2fV", voltage));
-
-                                // Pass payload so only the TextView updates, avoiding full card rebinds
                                 vehicleAdapter.notifyItemChanged(i, VehicleAdapter.PAYLOAD_VOLTAGE);
                                 break;
                             }
@@ -180,25 +178,30 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
             @Override
             public void onVehicleConfigReceived(String macAddress, String deviceName, boolean startEnabled, boolean stopEnabled,
                                                 boolean battEnabled, boolean powerSwitchEnabled, boolean supportsAck) {
-                var vehicle = vehicleRepository.getVehicleByMac(macAddress);
-                if (vehicle != null) {
-                    vehicleRepository.saveVehicleConfigSettings(vehicle.getId(), startEnabled, stopEnabled, powerSwitchEnabled, supportsAck);
-                    pendingFirstTimeConfigVehicles.remove(vehicle.getId());
-                    handleReconnect(vehicle);
-                }
+                vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
+                    if (vehicle == null) return;
+                    vehicleRepository.saveVehicleConfigSettingsAsync(
+                            vehicle.getId(), startEnabled, stopEnabled, powerSwitchEnabled, supportsAck,
+                            () -> {
+                                pendingFirstTimeConfigVehicles.remove(vehicle.getId());
+                                if (!isFinishing() && !isDestroyed()) {
+                                    handleReconnect(vehicle);
+                                }
+                            }
+                    );
+                });
             }
 
             @Override
             public void onPowerStateReceived(String macAddress, boolean isPoweredOn) {
-                // Update local vehicle model and target specific item UI
+                if (!isAppInForeground) return;
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     List<VehicleWithSettings> currentList = vehicleAdapter.getCurrentList();
                     for (int i = 0; i < currentList.size(); i++) {
                         VehicleWithSettings item = currentList.get(i);
                         if (item.getVehicle() != null && macAddress.equalsIgnoreCase(item.getVehicle().getMacAddress())) {
                             item.getVehicle().setPoweredOn(isPoweredOn);
-
-                            // Notify adapter item changed so the switch toggle updates cleanly
                             vehicleAdapter.notifyItemChanged(i);
                             break;
                         }
@@ -248,7 +251,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
 
             @Override
             public void onCommandLogsClick(Vehicle vehicle, int position) {
-                // Launch Command Logs Activity for this vehicle MAC
                 Intent intent = new Intent(MainActivity.this, VehicleCommandLogActivity.class);
                 intent.putExtra(VehicleCommandLogActivity.EXTRA_MAC_ADDRESS, vehicle.getMacAddress());
                 startActivity(intent);
@@ -267,8 +269,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
             vehicleAdapter.submitList(savedList);
         });
 
-        selectedVehicle = vehicleRepository.getDefaultVehicle();
-
         // Initialize connection manager observer
         connectionManager = new VehicleUiConnectionManager(this, vehicleRepository, vehicleAdapter, this);
     }
@@ -277,13 +277,13 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
         btnMenu.setOnClickListener(this::showPopupMenu);
         cardLogSection.setOnClickListener(v -> startActivity(new Intent(MainActivity.this, LogHistoryActivity.class)));
         btnProfile.setOnClickListener(v ->
-//                startActivity(new Intent(MainActivity.this, AccountAccessActivity.class)));
                 accountAccessLauncher.launch(new Intent(this, AccountAccessActivity.class)));
     }
 
     @Override
     public void onServicesReady(Vehicle vehicle) {
         runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
             BleDeviceSession session = bleManager.getSession(vehicle.getMacAddress());
             if (session != null && pendingFirstTimeConfigVehicles.contains(vehicle.getId())) {
                 session.fetchVehicleConfig();
@@ -335,7 +335,9 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     @Override
     public void onLog(String message) {
         AppLogger.logToDatabaseAndLogcat(this, TAG, message);
+        if (!isAppInForeground) return;
         runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
             String timeStamp = new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date());
             SpannableString styledLog = AppLogger.formatLogLine("[" + timeStamp + "] " + message + "\n");
             txtLog.append(styledLog);
@@ -400,22 +402,19 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     }
 
     private void handlePowerSwitchResult(Vehicle vehicle, boolean attemptedState, CmdExecResultData resultPayload) {
-        // Log and handle standard vibration/logging
         handleCommandResult(resultPayload, false);
 
         boolean isSuccess = Constants.COMMAND_SUCCESS.equals(resultPayload.getResult());
 
         runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
             if (!isSuccess) {
-                // 2. Roll back optimistic state if the command failed or timed out
                 vehicle.setPoweredOn(!attemptedState);
                 onLog("[" + vehicle.getName() + "] Power switch command failed/timed out. Reverting toggle.");
             } else {
-                // Confirmed success
                 vehicle.setPoweredOn(attemptedState);
             }
 
-            // 3. Find the exact item position in the adapter and refresh the view
             List<VehicleWithSettings> currentList = vehicleAdapter.getCurrentList();
             for (int i = 0; i < currentList.size(); i++) {
                 VehicleWithSettings item = currentList.get(i);
@@ -465,15 +464,12 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     private void loadStoredLogsForToday() {
         if (dbHelper == null) return;
 
-        // Clear the view immediately on the UI thread so it doesn't show stale data
         txtLog.setText("");
 
         backgroundExecutor.execute(() -> {
-            // Fetch all logs from DB on background thread
             List<String> todayLogs = dbHelper.getTodayLogs();
 
             if (todayLogs != null && !todayLogs.isEmpty()) {
-                // Optimization: Keep only the last 100 logs to prevent memory bloat and massive layout passes
                 int totalLogs = todayLogs.size();
                 int startIndex = Math.max(0, totalLogs - 100);
                 List<String> recentLogs = todayLogs.subList(startIndex, totalLogs);
@@ -483,8 +479,8 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
                     builder.append(AppLogger.formatLogLine(log + "\n"));
                 }
 
-                // Post the heavy Spannable string back to the main thread UI
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     txtLog.setText(builder);
                     if (scrollLog != null) {
                         scrollLog.post(() -> scrollLog.fullScroll(View.FOCUS_DOWN));
@@ -497,15 +493,17 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     private void pruneOldDatabaseRecords() {
         long thirtyDaysAgoMillis = System.currentTimeMillis() - (30L * 24L * 60L * 60L * 1000L);
         if (dbHelper != null) {
-            // Wait 20 seconds after launch so BLE scans and UI setup finish completely
             new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                if (isFinishing() || isDestroyed()) return;
                 backgroundExecutor.execute(() -> {
-                    dbHelper.deleteOldRecords(thirtyDaysAgoMillis);
+                    if (dbHelper != null) {
+                        dbHelper.deleteOldRecords(thirtyDaysAgoMillis);
+                    }
                 });
             }, 20000);
         }
 
-        CommandLogsRepository.getInstance(this).pruneOldLogs();
+        backgroundExecutor.execute(() -> CommandLogsRepository.getInstance(getApplicationContext()).pruneOldLogs());
     }
 
     private void showPopupMenu(View v) {
@@ -532,12 +530,12 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     }
 
     private void checkFirstRunOrNoVehicles() {
-        // Query database to see if any vehicles exist
-        List<Vehicle> vehicles = vehicleRepository.getAllVehicles();
-        if (vehicles == null || vehicles.isEmpty()) {
-            onLog("No vehicles found. Launching initial configuration...");
-            // Launch AccountAccessActivity for first-time setup
-            accountAccessLauncher.launch(new Intent(this, AccountAccessActivity.class));
-        }
+        vehicleRepository.getAllVehiclesAsync(vehicles -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (vehicles == null || vehicles.isEmpty()) {
+                onLog("No vehicles found. Launching initial configuration...");
+                accountAccessLauncher.launch(new Intent(this, AccountAccessActivity.class));
+            }
+        });
     }
 }

@@ -1,11 +1,6 @@
 package in.kvapps.wirelessstart.ble;
 
 import android.Manifest;
-import android.content.BroadcastReceiver;
-import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
-import android.content.pm.PackageManager;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
@@ -14,6 +9,11 @@ import android.bluetooth.BluetoothGattCharacteristic;
 import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothProfile;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -25,12 +25,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import in.kvapps.wirelessstart.MyApplication;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.enums.ConnectionState;
-import in.kvapps.wirelessstart.model.Vehicle;
-import in.kvapps.wirelessstart.model.VehicleSettings;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
 import in.kvapps.wirelessstart.util.AppLogger;
 import in.kvapps.wirelessstart.util.VehicleUtils;
@@ -40,6 +40,7 @@ public class BleManager {
     public interface BleListener {
         void onDataReceived(String macAddress, byte[] rawData);
     }
+
     private static final String TAG = "BleManager";
 
     public static final UUID SERVICE_UUID = UUID.fromString("4fafc201-1fb5-459e-8fcc-c5c9c331914b");
@@ -54,6 +55,8 @@ public class BleManager {
     private final PreferenceManager preferenceManager;
     private final VehicleRepository vehicleRepository;
     private final BleScanManager bleScanManager;
+    private final ExecutorService bleExecutor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean isReceiverRegistered = false;
 
     // Track multiple active device sessions simultaneously keyed by MAC Address
@@ -108,7 +111,7 @@ public class BleManager {
                 bleScanManager.stopScan();
             }
 
-            new Handler(Looper.getMainLooper()).postDelayed(this::startMultiVehicleScan, 100);
+            mainHandler.postDelayed(this::startMultiVehicleScan, 100);
         }
     }
 
@@ -117,23 +120,29 @@ public class BleManager {
             logMessage("Auto-connect is disabled. Standing by.");
         }
 
-        List<String> allTargets = vehicleRepository.getAllTargetMacAddresses();
-        boolean allConnected = true;
+        bleExecutor.execute(() -> {
+            List<String> allTargets = vehicleRepository.getAllTargetMacAddresses();
+            boolean allConnected = true;
 
-        for (String mac : allTargets) {
-            if (!isConnected(mac)) {
-                allConnected = false;
-                break;
+            for (String mac : allTargets) {
+                if (!isConnected(mac)) {
+                    allConnected = false;
+                    break;
+                }
             }
-        }
 
-        // If every target vehicle is connected, stop scanning!
-        if (allConnected && bleScanManager.isScanning()) {
-            bleScanManager.stopScan();
-            logMessage("All target vehicles connected. Stopping background scan.");
-        } else {
-            refreshVehiclesScan();
-        }
+            final boolean finalAllConnected = allConnected;
+            mainHandler.post(() -> {
+                if (bleScanManager == null) return;
+                // If every target vehicle is connected, stop scanning!
+                if (finalAllConnected && bleScanManager.isScanning()) {
+                    bleScanManager.stopScan();
+                    logMessage("All target vehicles connected. Stopping background scan.");
+                } else {
+                    refreshVehiclesScan();
+                }
+            });
+        });
     }
 
     // Helper to fetch session for a given device
@@ -197,24 +206,31 @@ public class BleManager {
         }
 
         if (bleScanManager != null && !bleScanManager.isScanning()) {
-            // 1. Fetch all vehicle thresholds in a single optimized DB call
-            Map<String, Integer> allThresholds = vehicleRepository.getConnectThresholdMap();
-            Map<String, Integer> unconnectedThresholdMap = new HashMap<>();
+            bleExecutor.execute(() -> {
+                // 1. Fetch all vehicle thresholds in a single DB call off the main thread
+                Map<String, Integer> allThresholds = vehicleRepository.getConnectThresholdMap();
+                Map<String, Integer> unconnectedThresholdMap = new HashMap<>();
 
-            // 2. Filter out vehicles that are already connected
-            for (Map.Entry<String, Integer> entry : allThresholds.entrySet()) {
-                String mac = entry.getKey();
-                if (!isConnected(mac)) {
-                    unconnectedThresholdMap.put(mac, entry.getValue());
+                // 2. Filter out vehicles that are already connected
+                for (Map.Entry<String, Integer> entry : allThresholds.entrySet()) {
+                    String mac = entry.getKey();
+                    if (!isConnected(mac)) {
+                        unconnectedThresholdMap.put(mac, entry.getValue());
+                    }
                 }
-            }
 
-            // 3. Start scan if there are disconnected vehicles
-            if (!unconnectedThresholdMap.isEmpty()) {
-                bleScanManager.startScan(unconnectedThresholdMap);
-            } else {
-                logMessage("All target vehicles are already connected. Skipping scan.");
-            }
+                // 3. Start scan on main/handler thread if there are disconnected vehicles
+                mainHandler.post(() -> {
+                    if (!isBluetoothEnabled() || bleScanManager == null || bleScanManager.isScanning()) {
+                        return;
+                    }
+                    if (!unconnectedThresholdMap.isEmpty()) {
+                        bleScanManager.startScan(unconnectedThresholdMap);
+                    } else {
+                        logMessage("All target vehicles are already connected. Skipping scan.");
+                    }
+                });
+            });
         }
     }
 
@@ -224,14 +240,17 @@ public class BleManager {
     public void stopMultiVehicleScan() {
         if (bleScanManager != null && bleScanManager.isScanning()) {
             bleScanManager.stopScan();
-            vehicleRepository.getAllTargetMacAddresses()
-                    .stream()
-                    .filter(mac -> !isConnected(mac))
-                    .forEach(disconnectedMac ->
-                            // Update the listener chain with DISCONNECTED state. (SCANNING -> DISCONNECTED)
-                            updateConnStateAndEvent(disconnectedMac, ConnectionState.DISCONNECTED, "Offline")
-                    );
-            logMessage("Stopped multi-vehicle background scan.");
+            bleExecutor.execute(() -> {
+                List<String> targetMacs = vehicleRepository.getAllTargetMacAddresses();
+                mainHandler.post(() -> {
+                    for (String mac : targetMacs) {
+                        if (!isConnected(mac)) {
+                            updateConnStateAndEvent(mac, ConnectionState.DISCONNECTED, "Offline");
+                        }
+                    }
+                    logMessage("Stopped multi-vehicle background scan.");
+                });
+            });
         }
     }
 
@@ -316,6 +335,7 @@ public class BleManager {
     }
 
     public void release() {
+        mainHandler.removeCallbacksAndMessages(null);
         bleScanManager.stopScan();
         if (isReceiverRegistered) {
             try {
@@ -324,6 +344,7 @@ public class BleManager {
             isReceiverRegistered = false;
         }
         disconnectAll();
+        bleExecutor.shutdown();
     }
 
     private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
@@ -366,18 +387,20 @@ public class BleManager {
                     if (characteristic != null) {
                         enableNotifications(gatt, characteristic);
 
-                        // Instantiate and register the dedicated device session per vehicle MAC
-                        boolean supportsAck = vehicleRepository.doesVehicleSupportAck(macAddress);
-                        BleDeviceSession session = new BleDeviceSession(context, gatt, characteristic, supportsAck);
-                        activeSessions.put(macAddress, session);
-                        session.startRssiPolling();
+                        bleExecutor.execute(() -> {
+                            // Instantiate and register the dedicated device session per vehicle MAC
+                            boolean supportsAck = vehicleRepository.doesVehicleSupportAck(macAddress);
+                            BleDeviceSession session = new BleDeviceSession(context, gatt, characteristic, supportsAck);
+                            activeSessions.put(macAddress, session);
+                            session.startRssiPolling();
 
-                        // This ensures Multi-Vehicle Scan is stopped once all connected.
-                        evaluateScanState(preferenceManager.isAutoConnectEnabled());
+                            // This ensures Multi-Vehicle Scan is stopped once all connected.
+                            evaluateScanState(preferenceManager.isAutoConnectEnabled());
 
-                        new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                            updateConnStateAndEvent(macAddress, ConnectionState.CONNECTED, ConnectionState.CONNECTED.getDisplayName());
-                        }, 50);
+                            mainHandler.postDelayed(() -> {
+                                updateConnStateAndEvent(macAddress, ConnectionState.CONNECTED, ConnectionState.CONNECTED.getDisplayName());
+                            }, 50);
+                        });
                     }
                 }
             }
@@ -426,6 +449,7 @@ public class BleManager {
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 // Feed live connected RSSI into the central distance manager
                 VehicleDistanceManager.getInstance().updateVehicleRssi(macAddress, true, rssi);
+                ConnectionStateRepository.getInstance().updateRssi(macAddress, rssi);
             }
         }
     };

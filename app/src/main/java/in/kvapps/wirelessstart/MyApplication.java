@@ -7,6 +7,8 @@ import androidx.lifecycle.ProcessLifecycleOwner;
 
 import com.google.firebase.firestore.FirebaseFirestore;
 
+import java.util.Map;
+
 import in.kvapps.wirelessstart.ble.BleCommandManager;
 import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.ble.VehicleDistanceManager;
@@ -53,7 +55,8 @@ public class MyApplication extends android.app.Application {
         // Initialize WearSyncManager as a single instance app-wide
         wearSyncManager = WearSyncManager.getInstance(this);
 
-        VehicleDistanceManager.getInstance(this);
+        VehicleDistanceManager distanceManager = VehicleDistanceManager.getInstance(this);
+        preloadVehicleThresholdsAsync(distanceManager);
 
         commandLogsRepository = CommandLogsRepository.getInstance(this);
 
@@ -68,11 +71,7 @@ public class MyApplication extends android.app.Application {
             public void onStart(@NonNull LifecycleOwner owner) {
                 DefaultLifecycleObserver.super.onStart(owner);
 
-                var defaultVehicle = vehicleRepository.getDefaultVehicle();
-                if (!preferenceManager.isForegroundServiceEnabled()
-                        && bleManager != null
-                        && defaultVehicle != null
-                        && !bleManager.isConnected(defaultVehicle.getMacAddress())) {
+                if (!preferenceManager.isForegroundServiceEnabled() && bleManager != null) {
                     bleManager.startMultiVehicleScan();
                 }
             }
@@ -116,5 +115,28 @@ public class MyApplication extends android.app.Application {
 
     public VehicleCloudSync getVehicleCloudSync() {
         return vehicleCloudSync;
+    }
+
+    private void preloadVehicleThresholdsAsync(VehicleDistanceManager distanceManager) {
+        if (vehicleRepository == null || distanceManager == null) {
+            return;
+        }
+
+        vehicleRepository.getAllVehicleThresholdsAsync(thresholdMap -> {
+            if (thresholdMap == null || thresholdMap.isEmpty()) {
+                return;
+            }
+            for (Map.Entry<String, VehicleRepository.ThresholdPair> entry : thresholdMap.entrySet()) {
+                String mac = entry.getKey();
+                VehicleRepository.ThresholdPair pair = entry.getValue();
+                if (mac != null && pair != null) {
+                    distanceManager.preloadVehicleThresholds(
+                            mac,
+                            pair.connectThreshold,
+                            pair.disconnectThreshold
+                    );
+                }
+            }
+        });
     }
 }

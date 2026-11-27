@@ -4,6 +4,8 @@
 #include <Arduino.h>
 #include <Adafruit_LittleFS.h>
 #include <InternalFileSystem.h>
+#include "AuthManager.h"
+#include <string.h>
 
 // Bring LittleFS classes into scope so 'File' and flags are recognized directly
 using namespace Adafruit_LittleFS_Namespace;
@@ -15,22 +17,25 @@ struct DeviceConfig {
     bool isLockEnabled;
     bool liveBatteryVoltageEnabled;
     bool isPowerSwitchEnabled;
-    bool ackNotificationsEnabled; // <-- NEW FLAG: Controls whether this unit emits ACK notifications
-    uint32_t magic_header;        // Updated magic header to handle struct size migration
+    bool ackNotificationsEnabled; // Controls whether this unit emits ACK notifications
+    AuthSlot authSlots[MAX_AUTH_SLOTS];
+    uint32_t magic_header;        // Magic header to handle struct size migration
 };
 
-// Updated Magic Header to invalidate old flash layouts cleanly
-const uint32_t CONFIG_MAGIC_HEADER = 0xCAFEB001;
+// Updated Magic Header to invalidate pre-auth flash layouts cleanly
+// Important: Only Update it when change to DeviceConfig struct layout and not the field values
+const uint32_t CONFIG_MAGIC_HEADER = 0xCAFEB002;
 
-// Default configuration values
+// Default configuration values (all auth slots inactive/zeroed until provisioned)
 const DeviceConfig DEFAULT_CONFIG = {
-    "CarKeyless",                 // Default BLE Name
-    true,                         // isUnlockEnabled
-    true,                         // isLockEnabled
-    true,                         // liveBatteryVoltageEnabled
-    true,                         // isPowerSwitchEnabled
-    true,                         // ackNotificationsEnabled (Default to true for new builds)
-    CONFIG_MAGIC_HEADER           // Magic number verification
+        "CarKeyless",                 // Default BLE Name
+        true,                         // isUnlockEnabled
+        true,                         // isLockEnabled
+        true,                         // liveBatteryVoltageEnabled
+        true,                         // isPowerSwitchEnabled
+        true,                         // ackNotificationsEnabled
+        {},                           // authSlots[MAX_AUTH_SLOTS] zero-initialized
+        CONFIG_MAGIC_HEADER           // Magic number verification
 };
 
 // Global instance declaration compatible with older C++ standards
@@ -54,12 +59,15 @@ inline void saveConfig() {
 // 2. Now loadConfig() can safely call saveConfig()
 inline void loadConfig() {
     InternalFS.begin();
+    AuthSlot preservedSlots[MAX_AUTH_SLOTS];
+    memcpy(preservedSlots, currentConfig.authSlots, sizeof(preservedSlots));
 
     File file = InternalFS.open("/config.dat", FILE_O_READ);
     if (file) {
         // Ensure file size matches current struct size to prevent partial reads
         if (file.size() == sizeof(DeviceConfig)) {
             file.read((uint8_t*)&currentConfig, sizeof(DeviceConfig));
+            memcpy(preservedSlots, currentConfig.authSlots, sizeof(preservedSlots));
         } else {
             // Size mismatch (old struct version) -> force defaults reset
             currentConfig.magic_header = 0;
@@ -69,17 +77,22 @@ inline void loadConfig() {
         // Check if magic header matches the new version
         if (currentConfig.magic_header != CONFIG_MAGIC_HEADER) {
             currentConfig = DEFAULT_CONFIG;
+            memcpy(currentConfig.authSlots, preservedSlots, sizeof(currentConfig.authSlots));
             saveConfig(); // Uses the safe saveConfig() with remove()
         }
     } else {
         // File doesn't exist yet (first boot)
         currentConfig = DEFAULT_CONFIG;
+        memcpy(currentConfig.authSlots, preservedSlots, sizeof(currentConfig.authSlots));
         saveConfig();
     }
 }
 
 inline void burnVehicleConfig(const char* name, bool unlockEn, bool lockEn, bool battEn, bool powerEn, bool ackEn) {
     InternalFS.begin();
+
+    AuthSlot preservedSlots[MAX_AUTH_SLOTS];
+    memcpy(preservedSlots, currentConfig.authSlots, sizeof(preservedSlots));
 
     // Populate the global config struct
     memset(&currentConfig, 0, sizeof(DeviceConfig));
@@ -89,6 +102,7 @@ inline void burnVehicleConfig(const char* name, bool unlockEn, bool lockEn, bool
     currentConfig.liveBatteryVoltageEnabled = battEn;
     currentConfig.isPowerSwitchEnabled = powerEn;
     currentConfig.ackNotificationsEnabled = ackEn;
+    memcpy(currentConfig.authSlots, preservedSlots, sizeof(currentConfig.authSlots));
     currentConfig.magic_header = CONFIG_MAGIC_HEADER;
 
     saveConfig(); // Uses the safe saveConfig() with remove()

@@ -1,8 +1,10 @@
 #include "BleManager.h"
+#include "AuthManager.h"
 #include <bluefruit.h>
 #include "Relay.h"
 #include "ConfigManager.h"
 #include <time.h>
+#include <string.h>
 #include "BatteryManager.h"
 
 // UUIDs mapped for Adafruit Bluefruit format
@@ -12,41 +14,104 @@
 const unsigned long DEFAULT_UNLOCK_PULSE_MS = 500;
 const unsigned long DEFAULT_LOCK_PULSE_MS   = 500;
 
-// Define custom BLE Service and Characteristic using Adafruit classes
+static const uint8_t ACK_STATUS_SUCCESS     = 0x00;
+static const uint8_t ACK_STATUS_FAILED      = 0x81;
+static const uint8_t ACK_STATUS_AUTH_FAILED = 0x82;
+
+// BLE Service and Characteristic
 BLEService scooterService(SERVICE_UUID);
 BLECharacteristic customCharacteristic(CHARACTERISTIC_UUID);
 
 bool bleConnected = false;
+static uint16_t currentConnHandle = BLE_CONN_HANDLE_INVALID;
+
+// Unauthenticated connection timeout (10 seconds)
+static bool unauthDisconnectArmed = false;
+static unsigned long unauthConnectTime = 0;
+static const unsigned long UNAUTH_TIMEOUT_MS = 10000UL;
 
 // Config to Lock and set Power Relay OFF on ble disconnect
 bool pendingPowerRelayOff = false;
 unsigned long powerRelayOffTriggerTime = 0;
 const unsigned long POWER_RELAY_OFF_DELAY_MS = 1200;
 
-// Pull device name from persistent flash storage struct instead of hardcoded string
+// Forward declarations
+void handleIncomingCommand(const uint8_t* data, size_t length);
+void transmitPowerStateToApp();
+
 String getStoredDeviceName() {
     return String(currentConfig.deviceName);
 }
 
-// Forward declaration
-void handleIncomingCommand(const uint8_t* data, size_t length);
+static void disarmUnauthTimeout() {
+    unauthDisconnectArmed = false;
+}
 
-// Helper function to send ACK back to the app via notification
+// --- Auth & Provisioning Wire Responses ---
+
+static void sendAuthChallenge() {
+    if (!bleConnected) return;
+
+    uint8_t nonce[NONCE_LEN];
+    if (!authGenerateChallenge(nonce)) {
+        if (Serial) Serial.println(">>> RNG pool low; failed to generate challenge nonce.");
+        return;
+    }
+
+    const char prefix[] = "AUTH_CHALLENGE:";
+    const size_t prefixLen = sizeof(prefix) - 1;
+    uint8_t pkt[prefixLen + NONCE_LEN];
+    memcpy(pkt, prefix, prefixLen);
+    memcpy(pkt + prefixLen, nonce, NONCE_LEN);
+    memset(nonce, 0, NONCE_LEN);
+
+    customCharacteristic.notify(pkt, sizeof(pkt));
+    if (Serial) Serial.println(">>> Sent AUTH_CHALLENGE nonce");
+}
+
+static void sendAuthResult(bool ok) {
+    if (!bleConnected) return;
+    const char* msg = ok ? "AUTH_OK" : "AUTH_FAIL";
+    customCharacteristic.notify((const uint8_t*)msg, strlen(msg));
+    if (Serial) {
+        Serial.print(">>> Sent ");
+        Serial.println(msg);
+    }
+}
+
+static void sendSlotProvisioned(const AuthSlot* slot) {
+    if (!bleConnected || slot == nullptr) return;
+
+    const char prefix[] = "SLOT_PROVISIONED:";
+    const size_t prefixLen = sizeof(prefix) - 1;
+    uint8_t pkt[prefixLen + 1 + 1 + HMAC_KEY_LEN];
+
+    memcpy(pkt, prefix, prefixLen);
+    pkt[prefixLen] = slot->slotId;
+    pkt[prefixLen + 1] = slot->role;
+    memcpy(pkt + prefixLen + 2, slot->secret, HMAC_KEY_LEN);
+
+    customCharacteristic.notify(pkt, sizeof(pkt));
+}
+
 void sendAppAck(uint8_t cmdId, uint8_t seqId, uint8_t status) {
     if (!bleConnected || seqId == 0) return;
+    if (status != ACK_STATUS_AUTH_FAILED && !authIsAuthenticated()) return;
 
-    uint8_t ackPayload[3] = { cmdId, seqId, status }; // 0x00 = SUCCESS, 0x01 = FAILED
+    uint8_t ackPayload[3] = { cmdId, seqId, status };
     customCharacteristic.notify(ackPayload, sizeof(ackPayload));
 
     if (Serial) {
         Serial.print("Sent ACK -> Cmd: 0x"); Serial.print(cmdId, HEX);
         Serial.print(" | Seq: "); Serial.print(seqId);
-        Serial.print(" | Status: "); Serial.println(status == 0x00 ? "SUCCESS" : "FAILED");
+        Serial.print(" | Status: 0x"); Serial.println(status, HEX);
     }
 }
 
-// Corrected Adafruit write callback signature
 void characteristic_write_callback(uint16_t conn_hdl, BLECharacteristic* chr, uint8_t* data, uint16_t length) {
+    if (conn_hdl != BLE_CONN_HANDLE_INVALID) {
+        currentConnHandle = conn_hdl;
+    }
     handleIncomingCommand(data, length);
 }
 
@@ -70,182 +135,286 @@ void transmitConfigToApp() {
     }
 }
 
-void handleIncomingCommand(const uint8_t* data, size_t length) {
-    if (length == 0) return;
+// --- Workflow Handlers ---
 
-    uint8_t cmdId = 0;
-    uint8_t seqId = 0;
-    bool isStructuredAckPacket = false;
+// 1. Challenge-Response: [ "AUTH_RESP:" (10B), slotId (1B), hmac[32] (32B) ] = 43 bytes
+static void handleAuthResponse(const uint8_t* data, size_t length) {
+    const char prefix[] = "AUTH_RESP:";
+    const size_t prefixLen = sizeof(prefix) - 1;
+    const size_t expectedLen = prefixLen + 1 + HMAC_TAG_LEN;
 
-    // Check if this is a modern ACK-tracked packet format: [cmdId, seqId, ...payload]
-    if (length >= 2 && data[0] >= 0x01 && data[0] <= 0x16) {
-        cmdId = data[0];
-        seqId = data[1];
-        isStructuredAckPacket = true;
+    if (length != expectedLen || memcmp(data, prefix, prefixLen) != 0) {
+        authResetSession();
+        sendAuthResult(false);
+        return;
     }
 
-    // Extract command string based on packet type
+    uint8_t slotId = data[prefixLen];
+    const uint8_t* providedMac = data + prefixLen + 1;
+
+    bool ok = authVerifyResponse(slotId, providedMac);
+    if (ok) {
+        disarmUnauthTimeout();
+    }
+    sendAuthResult(ok);
+}
+
+// 4. First-Boot Owner Claim: allowed ONLY when 0 active slots exist in flash
+static bool handleClaimOwner() {
+    if (authCountActiveSlots() != 0) {
+        const char* err = "ERR:ALREADY_CLAIMED";
+        customCharacteristic.notify((const uint8_t*)err, strlen(err));
+        return false;
+    }
+
+    AuthSlot provisioned;
+    memset(&provisioned, 0, sizeof(provisioned));
+    if (!authClaimOwner(&provisioned)) {
+        const char* err = "ERR:SLOT_ALLOC";
+        customCharacteristic.notify((const uint8_t*)err, strlen(err));
+        return false;
+    }
+
+    sendSlotProvisioned(&provisioned);
+    memset(&provisioned, 0, sizeof(provisioned));
+    return true;
+}
+
+void handleIncomingCommand(const uint8_t* data, size_t length) {
+    if (!bleConnected || data == nullptr || length == 0) return;
+
+    // 1. Challenge-Response Auth packet
+    const char authPrefix[] = "AUTH_RESP:";
+    const size_t authPrefixLen = sizeof(authPrefix) - 1;
+    if (length >= authPrefixLen && memcmp(data, authPrefix, authPrefixLen) == 0) {
+        handleAuthResponse(data, length);
+        return;
+    }
+
+    // 1b. Explicit challenge request after CCCD notifications are enabled
+    const char authReq[] = "AUTH_REQ";
+    const size_t authReqLen = sizeof(authReq) - 1;
+    if (length == authReqLen && memcmp(data, authReq, authReqLen) == 0) {
+        if (Serial) Serial.println(">>> Received AUTH_REQ; re-issuing challenge...");
+        sendAuthChallenge();
+        return;
+    }
+
+    // 1c. Plain-text GET_CONFIG (without [cmdId, seqId] framing)
+    const char getCfgText[] = "GET_CONFIG";
+    const size_t getCfgLen = sizeof(getCfgText) - 1;
+    if (length == getCfgLen && memcmp(data, getCfgText, getCfgLen) == 0) {
+        transmitConfigToApp(); // works with unauthenticated
+        return;
+    }
+
+    // Require structured ACK-tracked packet format: [cmdId (0x01..0x20), seqId, ...payload]
+    if (length < 2 || data[0] < 0x01 || data[0] > 0x20) {
+        if (Serial) Serial.println(">>> Rejected malformed or unframed packet.");
+        return;
+    }
+
+    uint8_t cmdId = data[0];
+    uint8_t seqId = data[1];
+
     String command = "";
-    size_t startIndex = isStructuredAckPacket ? 2 : 0;
-    for (size_t i = startIndex; i < length; i++) {
+    for (size_t i = 2; i < length; i++) {
         command += (char)data[i];
     }
     command.trim();
 
-    if (Serial) {
-        Serial.print("Received Command: ");
-        if (isStructuredAckPacket) {
-            Serial.print("[Structured CmdID: 0x"); Serial.print(cmdId, HEX); Serial.print("] ");
+    // 2. First-boot owner claim (only succeeds when 0 slots exist)
+    if (command.equals("CLAIM_OWNER")) {
+        bool claimed = handleClaimOwner();
+        if (claimed) {
+            disarmUnauthTimeout();
+        }
+        sendAppAck(cmdId, seqId, claimed ? ACK_STATUS_SUCCESS : ACK_STATUS_AUTH_FAILED);
+        return;
+    }
+
+    // 3. Owner-only provisioning & revocation commands
+    if (command.equals("ADD_TRUSTED_USER")) {
+        if (!authIsOwner()) {
+            const char* err = "ERR:UNAUTHORIZED";
+            customCharacteristic.notify((const uint8_t*)err, strlen(err));
+            sendAppAck(cmdId, seqId, ACK_STATUS_AUTH_FAILED);
+            return;
+        }
+
+        AuthSlot provisioned;
+        memset(&provisioned, 0, sizeof(provisioned));
+        bool ok = authAddTrustedUser(&provisioned);
+        if (ok) {
+            sendSlotProvisioned(&provisioned);
         } else {
-            Serial.print("[Legacy Plain Text] ");
+            const char* err = "ERR:NO_FREE_SLOT";
+            customCharacteristic.notify((const uint8_t*)err, strlen(err));
         }
-        Serial.print(command);
-        if (isStructuredAckPacket) {
-            Serial.print(" [SeqId: "); Serial.print(seqId); Serial.print("]");
+        memset(&provisioned, 0, sizeof(provisioned));
+        sendAppAck(cmdId, seqId, ok ? ACK_STATUS_SUCCESS : ACK_STATUS_FAILED);
+        return;
+    }
+
+    if (command.startsWith("REVOKE_SLOT:")) {
+        if (!authIsOwner()) {
+            const char* err = "ERR:UNAUTHORIZED";
+            customCharacteristic.notify((const uint8_t*)err, strlen(err));
+            sendAppAck(cmdId, seqId, ACK_STATUS_AUTH_FAILED);
+            return;
         }
-        Serial.println();
+
+        int slotId = command.substring(12).toInt();
+        bool ok = (slotId > 0 && slotId <= MAX_AUTH_SLOTS && authRevokeSlot((uint8_t)slotId));
+        if (ok) {
+            String resp = "SLOT_REVOKED:" + String(slotId);
+            customCharacteristic.notify((const uint8_t*)resp.c_str(), resp.length());
+        } else {
+            const char* err = "ERR:SLOT_NOT_FOUND";
+            customCharacteristic.notify((const uint8_t*)err, strlen(err));
+        }
+        sendAppAck(cmdId, seqId, ok ? ACK_STATUS_SUCCESS : ACK_STATUS_FAILED);
+        return;
+    }
+
+    // 4. Gate all control/query/config commands strictly behind authentication
+    if (!authIsAuthenticated()) {
+        if (Serial) Serial.println(">>> Rejected unauthenticated command.");
+        const char* err = "ERR:UNAUTHENTICATED";
+        customCharacteristic.notify((const uint8_t*)err, strlen(err));
+        sendAppAck(cmdId, seqId, ACK_STATUS_AUTH_FAILED);
+        return;
+    }
+
+    if (Serial) {
+        Serial.print("Received Command [CmdID: 0x"); Serial.print(cmdId, HEX);
+        Serial.print("] "); Serial.print(command);
+        Serial.print(" [SeqId: "); Serial.print(seqId); Serial.println("]");
     }
 
     bool executionSuccess = true;
 
-    if (isStructuredAckPacket) {
-        // --- STRUCTURED ACK COMMANDS ---
-        switch (cmdId) {
-            case 0x01: // UNLOCK (Atomic Power-On & Unlock Sequence)
-                if (!currentConfig.isUnlockEnabled) {
-                    executionSuccess = false;
-                } else {
-                    unsigned long duration = DEFAULT_UNLOCK_PULSE_MS;
-                    if (command.startsWith("UNLOCK:")) {
-                        duration = getValidatedDuration(command.substring(7).toInt());
-                    }
-
-                    // 1. Ensure power is active first
-                    setRelayState(POWER_RELAY_PIN, true);
-                    transmitPowerStateToApp();
-
-                    // 2. Stabilization delay before pulsing
-                    delay(50);
-
-                    // 3. Trigger unlock pulse
-                    requestRelayPulse(UNLOCK_RELAY_PIN, duration);
-
-                    // 4. Wait for physical unlock stroke to complete (Power stays ON)
-                    delay(duration + 50);
-                }
-                break;
-
-            case 0x02: // LOCK (Atomic Lock & Power-Down Sequence)
-                if (!currentConfig.isLockEnabled) {
-                    executionSuccess = false;
-                } else {
-                    unsigned long duration = DEFAULT_LOCK_PULSE_MS;
-                    if (command.startsWith("LOCK:")) {
-                        duration = getValidatedDuration(command.substring(5).toInt());
-                    }
-
-                    // 1. Ensure power is active
-                    setRelayState(POWER_RELAY_PIN, true);
-                    transmitPowerStateToApp();
-
-                    // 2. Stabilization delay
-                    delay(50);
-
-                    // 3. Trigger lock pulse
-                    requestRelayPulse(LOCK_RELAY_PIN, duration);
-
-                    // 4. Wait safely for the physical lock stroke to finish
-                    delay(duration + 100);
-
-                    // 5. Turn power OFF and broadcast state
-                    setRelayState(POWER_RELAY_PIN, false);
-                    transmitPowerStateToApp();
-                }
-                break;
-
-            case 0x03: // POWER_STATE
-                if (command.equals("PWR:ON")) {
-                    setRelayState(POWER_RELAY_PIN, true);
-                    transmitPowerStateToApp();
-                } else if (command.equals("PWR:OFF")) {
-                    setRelayState(POWER_RELAY_PIN, false);
-                    transmitPowerStateToApp();
-                } else {
-                    executionSuccess = false;
-                }
-                break;
-
-            case 0x10: // TIME SYNC
-                if (command.startsWith("TIME:")) {
-                    unsigned long epoch = command.substring(5).toInt();
-                    setenv("TZ", "IST-5:30", 1);
-                    tzset();
-                    syncTime(epoch);
-                } else {
-                    executionSuccess = false;
-                }
-                break;
-
-            case 0x14: // GET CONFIG
-                if (command.equals("GET_CONFIG")) {
-                    transmitConfigToApp();
-                } else {
-                    executionSuccess = false;
-                }
-                break;
-
-            case 0x16: // GET_PWR_STATE (Querying state)
-                if (command.equals("GET_PWR_STATE")) {
-                    transmitPowerStateToApp();
-                } else {
-                    executionSuccess = false;
-                }
-                break;
-
-            default:
+    switch (cmdId) {
+        case 0x01: // UNLOCK
+            if (!currentConfig.isUnlockEnabled) {
                 executionSuccess = false;
-                break;
-        }
+            } else {
+                unsigned long duration = DEFAULT_UNLOCK_PULSE_MS;
+                if (command.startsWith("UNLOCK:")) {
+                    duration = getValidatedDuration(command.substring(7).toInt());
+                }
+                setRelayState(POWER_RELAY_PIN, true);
+                transmitPowerStateToApp();
+                delay(50);
+                requestRelayPulse(UNLOCK_RELAY_PIN, duration);
+                delay(duration + 50);
+            }
+            break;
 
-        // Skip generic ACK for commands that transmit their own data payloads
-        if (cmdId != 0x14) {
-            // Send ACK back for structured commands only after atomic execution finishes
-            uint8_t statusCode = executionSuccess ? 0x00 : 0x81; // SUCCESS, FAILURE
-            sendAppAck(cmdId, seqId, statusCode);
-        }
+        case 0x02: // LOCK
+            if (!currentConfig.isLockEnabled) {
+                executionSuccess = false;
+            } else {
+                unsigned long duration = DEFAULT_LOCK_PULSE_MS;
+                if (command.startsWith("LOCK:")) {
+                    duration = getValidatedDuration(command.substring(5).toInt());
+                }
+                setRelayState(POWER_RELAY_PIN, true);
+                transmitPowerStateToApp();
+                delay(50);
+                requestRelayPulse(LOCK_RELAY_PIN, duration);
+                delay(duration + 100);
+                setRelayState(POWER_RELAY_PIN, false);
+                transmitPowerStateToApp();
+            }
+            break;
 
-    } else {
-        // --- LEGACY PLAIN TEXT FALLBACK (Bootstrapping / Initial Handshake) ---
-        if (command.equals("GET_CONFIG")) {
-            transmitConfigToApp();
-            if (Serial) Serial.println(">>> Handshake: Transmitted config via plain text GET_CONFIG request.");
-        } else {
-            if (Serial) Serial.println(">>> Ignored unknown plain text command.");
-        }
+        case 0x03: // POWER_STATE
+            if (command.equals("PWR:ON")) {
+                setRelayState(POWER_RELAY_PIN, true);
+                transmitPowerStateToApp();
+            } else if (command.equals("PWR:OFF")) {
+                setRelayState(POWER_RELAY_PIN, false);
+                transmitPowerStateToApp();
+            } else {
+                executionSuccess = false;
+            }
+            break;
+
+        case 0x10: // TIME SYNC
+            if (command.startsWith("TIME:")) {
+                unsigned long epoch = command.substring(5).toInt();
+                setenv("TZ", "IST-5:30", 1);
+                tzset();
+                syncTime(epoch);
+            } else {
+                executionSuccess = false;
+            }
+            break;
+
+        case 0x14: // GET CONFIG
+            if (command.equals("GET_CONFIG")) {
+                transmitConfigToApp();
+            } else {
+                executionSuccess = false;
+            }
+            break;
+
+        case 0x16: // GET_PWR_STATE
+            if (command.equals("GET_PWR_STATE")) {
+                transmitPowerStateToApp();
+            } else {
+                executionSuccess = false;
+            }
+            break;
+
+        default:
+            executionSuccess = false;
+            break;
+    }
+
+    if (cmdId != 0x14 && cmdId != 0x16) {
+        sendAppAck(cmdId, seqId, executionSuccess ? ACK_STATUS_SUCCESS : ACK_STATUS_FAILED);
     }
 }
 
 void connect_callback(uint16_t conn_handle) {
+    BLEConnection* conn = Bluefruit.Connection(conn_handle);
+    
+    currentConnHandle = conn_handle;
     bleConnected = true;
-    if (Serial) Serial.println(">>> App Connected!");
+    authResetSession();
+    pendingPowerRelayOff = false;
+
+    unauthConnectTime = millis();
+    unauthDisconnectArmed = true;
+
+    if (Serial) Serial.println(">>> App Connected! Waiting for AUTH_REQ (10s auth window)...");
 }
 
 void disconnect_callback(uint16_t conn_handle, uint8_t reason) {
+    bool wasPowerOn = (digitalRead(POWER_RELAY_PIN) != LOW);
+
     bleConnected = false;
+    currentConnHandle = BLE_CONN_HANDLE_INVALID;
+    unauthDisconnectArmed = false;
+    authResetSession();
 
-    // 1. Trigger the lock pulse immediately while power is still active
-    requestRelayPulse(LOCK_RELAY_PIN, DEFAULT_LOCK_PULSE_MS);
-
-    // 2. Start the non-blocking power-off timer
-    pendingPowerRelayOff = true;
-    powerRelayOffTriggerTime = millis();
-
-    if (Serial) {
-        Serial.println(">>> App Disconnected! Lock triggered. Power relay will turn OFF in 1.2s...");
+    if (wasPowerOn) {
+        requestRelayPulse(LOCK_RELAY_PIN, DEFAULT_LOCK_PULSE_MS);
+        pendingPowerRelayOff = true;
+        powerRelayOffTriggerTime = millis();
+        if (Serial) {
+            Serial.println(">>> Power was ON on disconnect; LOCK triggered. Power relay will turn OFF in 1.2s...");
+        }
+    } else if (Serial) {
+        Serial.println(">>> Power already OFF on disconnect; skipping LOCK sequence.");
     }
 }
 
 void initBle() {
+    Bluefruit.configPrphBandwidth(BANDWIDTH_MAX);
+    Bluefruit.configPrphConn(247, BLE_GAP_EVENT_LENGTH_DEFAULT, BLE_GATTS_HVN_TX_QUEUE_SIZE_DEFAULT, BLE_GATTC_WRITE_CMD_TX_QUEUE_SIZE_DEFAULT);
     Bluefruit.begin();
     Bluefruit.setTxPower(4);
 
@@ -262,6 +431,7 @@ void initBle() {
 
     customCharacteristic.setProperties(CHR_PROPS_READ | CHR_PROPS_WRITE | CHR_PROPS_WRITE_WO_RESP | CHR_PROPS_NOTIFY);
     customCharacteristic.setPermission(SECMODE_OPEN, SECMODE_OPEN);
+    customCharacteristic.setMaxLen(247);
     customCharacteristic.setWriteCallback(characteristic_write_callback);
     customCharacteristic.begin();
 
@@ -285,14 +455,16 @@ bool isBleClientConnected() {
     return bleConnected;
 }
 
+bool isBleClientAuthenticated() {
+    return bleConnected && authIsAuthenticated();
+}
+
 void updateBleAdvertisingState() {
     // Handled automatically via async Bluefruit callbacks
 }
 
 void transmitBatteryTelemetry(uint16_t mvPayload) {
-    if (!bleConnected) return;
-
-    // Check if battery stream telemetry is permitted by current flash configuration
+    if (!bleConnected || !authIsAuthenticated()) return;
     if (!currentConfig.liveBatteryVoltageEnabled) return;
 
     uint8_t payloadBuffer[2];
@@ -323,7 +495,7 @@ void setDeviceName(String newName) {
 
 // Helper function to transmit current power state back to the app
 void transmitPowerStateToApp() {
-    if (!bleConnected) return;
+    if (!bleConnected || !authIsAuthenticated()) return;
 
     // Read the actual physical state of the power relay pin
     bool currentPowerState = digitalRead(POWER_RELAY_PIN);
@@ -339,7 +511,25 @@ void transmitPowerStateToApp() {
     }
 }
 
+void updateAuthTimeout() {
+    if (bleConnected && unauthDisconnectArmed && !authIsAuthenticated() &&
+        (millis() - unauthConnectTime >= UNAUTH_TIMEOUT_MS)) {
+        unauthDisconnectArmed = false;
+        uint16_t hdl = currentConnHandle;
+
+        if (Serial) {
+            Serial.println(">>> Unauthenticated client timed out after 10s. Disconnecting...");
+        }
+
+        if (hdl != BLE_CONN_HANDLE_INVALID) {
+            Bluefruit.disconnect(hdl);
+        }
+    }
+}
+
 void updateOnDisconnect() {
+    updateAuthTimeout();
+
     if (pendingPowerRelayOff && (millis() - powerRelayOffTriggerTime >= POWER_RELAY_OFF_DELAY_MS)) {
         pendingPowerRelayOff = false;
 

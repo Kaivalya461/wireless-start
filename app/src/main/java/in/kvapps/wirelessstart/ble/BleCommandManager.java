@@ -7,6 +7,10 @@ import android.os.Looper;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import javax.inject.Inject;
+import javax.inject.Singleton;
+
+import dagger.hilt.android.qualifiers.ApplicationContext;
 import in.kvapps.wirelessstart.MyApplication;
 import in.kvapps.wirelessstart.dto.CmdExecResultData;
 import in.kvapps.wirelessstart.dto.VehicleEventData;
@@ -20,13 +24,13 @@ import in.kvapps.wirelessstart.shared.Constants;
 import in.kvapps.wirelessstart.util.AppLogger;
 import in.kvapps.wirelessstart.util.VehicleUtils;
 
+@Singleton
 public class BleCommandManager implements VehicleEventRepository.VehicleEventListener {
     private static final String TAG = "BleCommandManager";
-    private static BleCommandManager instance;
-
     private final Context context;
     private final BleManager bleManager;
     private final VehicleRepository vehicleRepository;
+    private final CommandLogsRepository commandLogsRepository;
     private final ExecutorService commandExecutor = Executors.newSingleThreadExecutor();
 
     private String pendingCommand;
@@ -50,21 +54,15 @@ public class BleCommandManager implements VehicleEventRepository.VehicleEventLis
         void onCommandFinished(CmdExecResultData cmdExecResultData);
     }
 
-    private BleCommandManager(Context context) {
+    @Inject
+    public BleCommandManager(@ApplicationContext Context context,
+                             BleManager bleManager,
+                             VehicleRepository vehicleRepository,
+                             CommandLogsRepository commandLogsRepository) {
         this.context = context.getApplicationContext();
-        MyApplication app = (MyApplication) this.context;
-        this.bleManager = app.getBleManager();
-        this.vehicleRepository = app.getVehicleRepository();
-
-        // Listen to vehicle events (e.g., connection success)
-        VehicleEventRepository.getInstance().addListener(this);
-    }
-
-    public static synchronized BleCommandManager getInstance(Context context) {
-        if (instance == null) {
-            instance = new BleCommandManager(context);
-        }
-        return instance;
+        this.bleManager = bleManager;
+        this.vehicleRepository = vehicleRepository;
+        this.commandLogsRepository = commandLogsRepository;
     }
 
     /**
@@ -206,7 +204,7 @@ public class BleCommandManager implements VehicleEventRepository.VehicleEventLis
         activeCallback = null;
 
         if (targetMac != null) {
-            commandExecutor.execute(() -> CommandLogsRepository.getInstance(context).insertLog(
+            commandExecutor.execute(() -> commandLogsRepository.insertLog(
                     targetMac,
                     executedCommand,
                     result,

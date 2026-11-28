@@ -15,6 +15,10 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import javax.inject.Inject;
+import javax.inject.Singleton;
+
+import dagger.hilt.android.qualifiers.ApplicationContext;
 import in.kvapps.wirelessstart.BuildConfig;
 import in.kvapps.wirelessstart.db.AppDatabase;
 import in.kvapps.wirelessstart.enums.VehicleControlType;
@@ -23,6 +27,7 @@ import in.kvapps.wirelessstart.model.VehicleSettings;
 import in.kvapps.wirelessstart.model.VehicleWithSettings;
 import in.kvapps.wirelessstart.util.VehicleUtils;
 
+@Singleton
 public class VehicleRepository {
 
     @FunctionalInterface
@@ -34,7 +39,8 @@ public class VehicleRepository {
     private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    public VehicleRepository(Context context) {
+    @Inject
+    public VehicleRepository(@ApplicationContext Context context) {
         db = AppDatabase.getInstance(context);
     }
 
@@ -339,4 +345,27 @@ public class VehicleRepository {
         });
     }
 
+    public void setInitialConfigComplete(@NonNull String vehicleId, boolean complete) {
+        db.vehicleDao().setInitialConfigComplete(vehicleId, complete);
+    }
+
+    public void saveVehicleConfigAndUpdateInitialConfigCompleteAsync(
+            @NonNull String vehicleId,
+            boolean startEn,
+            boolean stopEn,
+            boolean powerEn,
+            boolean supportsAck,
+            boolean initialConfigComplete,
+            @Nullable Runnable onComplete
+    ) {
+        dbExecutor.execute(() -> {
+            db.runInTransaction(() -> {
+                saveVehicleConfigSettings(vehicleId, startEn, stopEn, powerEn, supportsAck);
+                setInitialConfigComplete(vehicleId, initialConfigComplete);
+            });
+            if (onComplete != null) {
+                mainHandler.post(onComplete);
+            }
+        });
+    }
 }

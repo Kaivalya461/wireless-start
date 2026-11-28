@@ -25,7 +25,7 @@ import in.kvapps.wirelessstart.model.VehicleSettings;
                 AccountAccessEntity.class,
                 VehicleAccessEntity.class
         },
-        version = 10,
+        version = 12,
         exportSchema = false
 )
 public abstract class AppDatabase extends RoomDatabase {
@@ -55,7 +55,9 @@ public abstract class AppDatabase extends RoomDatabase {
                                     DatabaseMigrations.MIGRATION_6_7,
                                     DatabaseMigrations.MIGRATION_7_8,
                                     DatabaseMigrations.MIGRATION_8_9,
-                                    DatabaseMigrations.MIGRATION_9_10
+                                    DatabaseMigrations.MIGRATION_9_10,
+                                    DatabaseMigrations.MIGRATION_10_11,
+                                    DatabaseMigrations.MIGRATION_11_12
                             )
                             .build();
                 }

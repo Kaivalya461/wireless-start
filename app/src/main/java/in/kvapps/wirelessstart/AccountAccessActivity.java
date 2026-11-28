@@ -1,133 +1,126 @@
 package in.kvapps.wirelessstart;
 
-import android.bluetooth.BluetoothAdapter;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.text.InputType;
-import android.util.Log;
 import android.view.View;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.ImageButton;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.firebase.auth.FirebaseAuth;
 
-import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.Map;
 
+import javax.inject.Inject;
+
+import dagger.hilt.android.AndroidEntryPoint;
 import in.kvapps.wirelessstart.adapter.AccountAccessAdapter;
+import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.ble.ConfigScanHelper;
-import in.kvapps.wirelessstart.enums.AccessStatus;
+import in.kvapps.wirelessstart.ble.security.OwnerClaimManager;
+import in.kvapps.wirelessstart.ble.security.TrustedUserStore;
+import in.kvapps.wirelessstart.helper.AddVehicleModeBottomSheet;
 import in.kvapps.wirelessstart.helper.EmailOtpSignUpBottomSheet;
 import in.kvapps.wirelessstart.helper.ScanVehiclesBottomSheet;
+import in.kvapps.wirelessstart.helper.VehicleOnboardingHelper;
 import in.kvapps.wirelessstart.helper.WirelessStartFirestoreHelper;
-import in.kvapps.wirelessstart.model.AccountAccessEntity;
 import in.kvapps.wirelessstart.model.BleDeviceItem;
 import in.kvapps.wirelessstart.model.OwnerProfile;
-import in.kvapps.wirelessstart.model.Vehicle;
-import in.kvapps.wirelessstart.model.VehicleAccessEntity;
 import in.kvapps.wirelessstart.model.VehicleAccessItem;
 import in.kvapps.wirelessstart.repository.AccountAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
-import in.kvapps.wirelessstart.util.VehicleCloudSync;
+import in.kvapps.wirelessstart.view.AccountAccessViewModel;
 
+@AndroidEntryPoint
 public class AccountAccessActivity extends AppCompatActivity {
 
-    private static final String TAG = "AccountAccessActivity";
     public static final String EXTRA_NEW_VEHICLE_ID = "EXTRA_NEW_VEHICLE_ID";
-    public static final int START_SLIDER_DEFAULT_VALUE = 1000;
-    public static final int STOP_SLIDER_DEFAULT_VALUE = 4000;
-    private static final int MAX_VEHICLES = 2;
 
-    private View layoutSignUpState;
-    private View layoutAuthenticatedState;
+    @Inject BleManager bleManager;
+    @Inject AccountAccessRepository accountAccessRepository;
+    @Inject VehicleAccessRepository vehicleAccessRepository;
+    @Inject VehicleRepository vehicleRepository;
+    @Inject TrustedUserStore trustedUserStore;
+    @Inject FirebaseAuth firebaseAuth;
+    @Inject OwnerClaimManager ownerClaimManager;
+
+    private View layoutSignUpState, layoutAuthenticatedState, barNoInternet;
     private Button btnSignUp;
-    private MaterialButton btnSignOut;
+    private MaterialButton btnSignOut, btnRestoreVehicles;
     private TextView txtOwnerName;
     private TextView txtOwnerEmail;
     private RecyclerView recyclerVehicleAccess;
 
     private AccountAccessAdapter adapter;
-    private WirelessStartFirestoreHelper firestoreHelper;
-    private AccountAccessRepository accountAccessRepository;
-    private VehicleAccessRepository vehicleAccessRepository;
-    private VehicleCloudSync vehicleCloudSync;
-    private VehicleRepository vehicleRepository;
+    private AccountAccessViewModel viewModel;
     private ConfigScanHelper configScanHelper;
+    private VehicleOnboardingHelper onboardingHelper;
 
-    private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Intent resultIntent = new Intent();
-    private boolean skipNextResumeReload = false;
+    @Nullable
+    private EmailOtpSignUpBottomSheet activeSignUpSheet;
+
+    private boolean isOnline = false;
+
+    private final ActivityResultLauncher<String[]> blePermissionsLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.RequestMultiplePermissions(),
+                    this::handleBlePermissionsResult
+            );
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_account_access);
-        setResult(RESULT_CANCELED, resultIntent);
+        setResult(RESULT_CANCELED);
 
-        initRepositories();
+        initDependencies();
         initViews();
-        initScanHelper();
+        initScanAndOnboardingHelpers();
+        observeViewModel();
 
-        firestoreHelper = new WirelessStartFirestoreHelper();
         btnSignUp.setOnClickListener(v -> showSignUpBottomSheet());
         btnSignOut.setOnClickListener(v -> confirmSignOut());
-
-        reloadAccessState();
-        skipNextResumeReload = true;
+        btnRestoreVehicles.setOnClickListener(v -> viewModel.restoreVehicles(onboardingHelper));
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (skipNextResumeReload) {
-            skipNextResumeReload = false;
-            return;
-        }
-        reloadAccessState();
+        viewModel.refreshConnectivity();
     }
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
-        mainHandler.removeCallbacksAndMessages(null);
-        bgExecutor.shutdown();
-        if (firestoreHelper != null) {
-            firestoreHelper.shutdown();
+        activeSignUpSheet = null;
+        if (onboardingHelper != null) {
+            onboardingHelper.shutdown();
         }
         if (configScanHelper != null) {
             configScanHelper.stopBleScan();
         }
+        super.onDestroy();
     }
 
     // --- Initialization ---
 
-    private void initRepositories() {
-        MyApplication app = (MyApplication) getApplication();
-        accountAccessRepository = app.getAccountAccessRepository();
-        vehicleAccessRepository = app.getVehicleAccessRepository();
-        vehicleRepository = app.getVehicleRepository();
-        vehicleCloudSync = app.getVehicleCloudSync();
+    private void initDependencies() {
+        viewModel = new ViewModelProvider(this).get(AccountAccessViewModel.class);
     }
 
     private void initViews() {
@@ -138,107 +131,165 @@ public class AccountAccessActivity extends AppCompatActivity {
         layoutAuthenticatedState = findViewById(R.id.layout_authenticated_state);
         btnSignUp = findViewById(R.id.btn_sign_up);
         btnSignOut = findViewById(R.id.btn_sign_out);
+        btnRestoreVehicles = findViewById(R.id.btn_restore_vehicles);
         txtOwnerName = findViewById(R.id.txt_owner_name);
         txtOwnerEmail = findViewById(R.id.txt_owner_email);
         recyclerVehicleAccess = findViewById(R.id.recycler_vehicle_access);
+        barNoInternet = findViewById(R.id.bar_no_internet);
 
         adapter = new AccountAccessAdapter(this::handleAddNewVehicleScan);
         recyclerVehicleAccess.setLayoutManager(new LinearLayoutManager(this));
         recyclerVehicleAccess.setAdapter(adapter);
     }
 
-    private void initScanHelper() {
+    private void initScanAndOnboardingHelpers() {
+        MyApplication app = (MyApplication) getApplication();
+
         configScanHelper = new ConfigScanHelper(this, new ConfigScanHelper.OnDeviceConnectListener() {
             @Override
             public void onDeviceConnectRequested(@NonNull android.bluetooth.BluetoothDevice device,
                                                  @NonNull BleDeviceItem item,
                                                  @NonNull ScanVehiclesBottomSheet sheet) {
-                addVehicleAndFinishSheet(item.getName(), item.getMacAddress(), sheet, false);
+                if (onboardingHelper != null) {
+                    onboardingHelper.connectAndClaimOwner(item.getName(), item.getMacAddress(), sheet);
+                }
             }
 
             @Override
             public void onEnterManuallyRequested(@NonNull ScanVehiclesBottomSheet sheet) {
-                showManualVehicleDialog(sheet);
+                if (onboardingHelper != null) {
+                    onboardingHelper.showManualVehicleDialog(sheet);
+                }
             }
         });
+
+        onboardingHelper = new VehicleOnboardingHelper(
+                this,
+                new VehicleOnboardingHelper.Callback() {
+                    @Override
+                    public void onStatusMessage(@NonNull String message) {
+                        showToast(message);
+                    }
+
+                    @Override
+                    public void onVehicleAdded(@NonNull String newVehicleId,
+                                               @Nullable ScanVehiclesBottomSheet sheet) {
+                        Intent data = new Intent().putExtra(EXTRA_NEW_VEHICLE_ID, newVehicleId);
+                        setResult(RESULT_OK, data);
+                        if (sheet != null) {
+                            sheet.dismiss();
+                        }
+                        viewModel.reloadAccessState();
+                    }
+                },
+                vehicleRepository,
+                accountAccessRepository,
+                vehicleAccessRepository,
+                trustedUserStore,
+                app.getVehicleCloudSync(),
+                configScanHelper,
+                firebaseAuth,
+                ownerClaimManager
+        );
+    }
+
+    private void observeViewModel() {
+        viewModel.getUiState().observe(this, state -> {
+            if (state == null) return;
+
+            this.isOnline = state.isOnline();
+            updateInternetBanner(state.isOnline(), state.isRestoring());
+            renderState(state.getOwner(), state.getVehicles());
+
+            if (state.getToastMessage() != null) {
+                showToast(state.getToastMessage());
+            }
+            if (state.getToastMessage() != null || state.isSignOutCompleted()) {
+                viewModel.consumeEvents();
+            }
+        });
+    }
+
+    private void updateInternetBanner(boolean online, boolean isRestoring) {
+        if (barNoInternet != null) {
+            barNoInternet.setVisibility(online ? View.GONE : View.VISIBLE);
+        }
+        if (btnSignUp != null) {
+            btnSignUp.setEnabled(online);
+            btnSignUp.setAlpha(online ? 1.0f : 0.45f);
+        }
+        if (btnRestoreVehicles != null) {
+            btnRestoreVehicles.setEnabled(online && !isRestoring);
+            btnRestoreVehicles.setText(isRestoring ? "Restoring..." : "Restore");
+        }
     }
 
     // --- Sign-Up & Sign-Out ---
 
     private void showSignUpBottomSheet() {
-        final EmailOtpSignUpBottomSheet[] sheetRef = new EmailOtpSignUpBottomSheet[1];
-        sheetRef[0] = EmailOtpSignUpBottomSheet.show(
+        if (!isOnline) {
+            showToast("No internet connection. Please connect and try again.");
+            return;
+        }
+
+        activeSignUpSheet = EmailOtpSignUpBottomSheet.show(
                 this,
                 new EmailOtpSignUpBottomSheet.Callback() {
                     @Override
                     public void onSendVerificationCode(@NonNull String email,
                                                        @NonNull EmailOtpSignUpBottomSheet.CodeSendListener listener) {
-                        firestoreHelper.sendSixDigitOtp(email, new WirelessStartFirestoreHelper.SendOtpCallback() {
-                            @Override
-                            public void onSuccess() {
-                                runOnUiThread(listener::onSuccess);
-                            }
-
-                            @Override
-                            public void onError(@NonNull String message) {
-                                runOnUiThread(() -> listener.onError(message));
-                            }
-                        });
+                        viewModel.sendOtp(email, createSendOtpCallback(listener));
                     }
 
                     @Override
                     public void onVerifyOtp(@NonNull String email, @NonNull String otpCode) {
-                        EmailOtpSignUpBottomSheet sheet = sheetRef[0];
-                        if (sheet != null) {
-                            sheet.setVerifying(true);
+                        if (activeSignUpSheet != null) {
+                            activeSignUpSheet.setVerifying(true);
                         }
-                        firestoreHelper.verifyOtpAndLoadUser(email, otpCode, createVerifyOtpCallback(sheet));
+                        viewModel.verifyOtp(email, otpCode, createVerifyOtpCallback());
                     }
                 }
         );
     }
 
-    private WirelessStartFirestoreHelper.VerifyOtpCallback createVerifyOtpCallback(
-            @Nullable EmailOtpSignUpBottomSheet sheet) {
+    private WirelessStartFirestoreHelper.SendOtpCallback createSendOtpCallback(
+            @NonNull EmailOtpSignUpBottomSheet.CodeSendListener listener) {
+        return new WirelessStartFirestoreHelper.SendOtpCallback() {
+            @Override
+            public void onSuccess() {
+                if (!isActivityAlive()) return;
+                runOnUiThread(listener::onSuccess);
+            }
+
+            @Override
+            public void onError(@NonNull String message) {
+                if (!isActivityAlive()) return;
+                runOnUiThread(() -> listener.onError(message));
+            }
+        };
+    }
+
+    private WirelessStartFirestoreHelper.VerifyOtpCallback createVerifyOtpCallback() {
         return new WirelessStartFirestoreHelper.VerifyOtpCallback() {
             @Override
-            public void onVerified(@NonNull OwnerProfile ownerProfile,
-                                   @NonNull List<VehicleAccessItem> vehicles) {
-                String normalizedEmail = normalizeEmail(ownerProfile.email());
-                persistAccountAndVehicles(normalizedEmail, ownerProfile, vehicles, () -> {
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-                    if (vehicleAccessRepository != null && !normalizedEmail.isEmpty()) {
-                        vehicleAccessRepository.getAccessItemsAsync(normalizedEmail, items -> {
-                            if (isFinishing() || isDestroyed()) return;
-                            renderState(new OwnerProfile(ownerProfile.name(), normalizedEmail), items);
-                            showToast("Signed in as " + normalizedEmail);
-                            if (sheet != null) {
-                                sheet.dismissSafely();
-                            }
-                        });
-                    } else {
-                        renderState(new OwnerProfile(ownerProfile.name(), normalizedEmail), Collections.emptyList());
-                        showToast("Signed in as " + normalizedEmail);
-                        if (sheet != null) {
-                            sheet.dismissSafely();
-                        }
+            public void onVerified(@NonNull OwnerProfile ownerProfile) {
+                viewModel.persistVerifiedAccount(ownerProfile, () -> {
+                    if (!isActivityAlive()) return;
+                    showToast("Signed in as " + ownerProfile.email());
+                    if (activeSignUpSheet != null) {
+                        activeSignUpSheet.dismissSafely();
+                        activeSignUpSheet = null;
                     }
                 });
             }
 
             @Override
             public void onError(@NonNull String message) {
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-                    if (sheet != null) {
-                        sheet.setVerifying(false);
-                    }
-                    showToast(message);
-                });
+                if (!isActivityAlive()) return;
+                if (activeSignUpSheet != null) {
+                    activeSignUpSheet.setVerifying(false);
+                }
+                showToast(message);
             }
         };
     }
@@ -248,7 +299,7 @@ public class AccountAccessActivity extends AppCompatActivity {
                 .setTitle("Sign Out?")
                 .setMessage("This will remove the local owner account and vehicle access cache on this device.")
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Sign Out", (d, which) -> signOut())
+                .setPositiveButton("Sign Out", (d, which) -> viewModel.signOut())
                 .show();
 
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)
@@ -257,237 +308,74 @@ public class AccountAccessActivity extends AppCompatActivity {
                 .setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
     }
 
-    private void signOut() {
-        if (accountAccessRepository == null) return;
-        accountAccessRepository.getActiveAccountAsync(active -> {
-            if (isFinishing() || isDestroyed()) return;
-            if (active != null && vehicleAccessRepository != null) {
-                vehicleAccessRepository.clearForOwner(normalizeEmail(active.getEmail()));
-            }
-            accountAccessRepository.clearAll(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                renderState(null, Collections.emptyList());
-                showToast("Signed out");
-            });
-        });
-    }
-
-    // --- Vehicle Scanning & Persistence ---
+    // --- Vehicle Scanning ---
 
     private void handleAddNewVehicleScan() {
-        if (vehicleRepository == null) return;
-        vehicleRepository.getAllTargetMacAddressesAsync(existingMacs -> {
-            if (isFinishing() || isDestroyed()) return;
-            List<String> macs = existingMacs != null ? existingMacs : Collections.emptyList();
-            if (macs.size() >= MAX_VEHICLES) {
-                showToast("Maximum limit of " + MAX_VEHICLES + " vehicles reached");
-                return;
-            }
-            configScanHelper.setExistingMacAddresses(macs);
-            configScanHelper.checkPermissionsAndOpenSheet();
-        });
-    }
-
-    private void addVehicleAndFinishSheet(@NonNull String rawName,
-                                          @NonNull String rawMac,
-                                          @NonNull ScanVehiclesBottomSheet sheet,
-                                          boolean isManual) {
-        String name = rawName.trim().isEmpty() ? "CarKeyless" : rawName.trim();
-        String mac = VehicleCloudSync.normalizeMac(rawMac);
-
-        vehicleRepository.addVehicleWithSettingsAsync(
-                name,
-                mac,
-                START_SLIDER_DEFAULT_VALUE,
-                STOP_SLIDER_DEFAULT_VALUE,
-                newVehicleId -> {
-                    if (newVehicleId != null) {
-                        syncAddedVehicleToCloudAndAccess(newVehicleId);
-                        Log.i(TAG, isManual ? "New vehicle added manually: " + newVehicleId : "New vehicle added: " + newVehicleId);
-                        resultIntent.putExtra(EXTRA_NEW_VEHICLE_ID, newVehicleId);
-                        setResult(RESULT_OK, resultIntent);
-                    }
-                    if (!isFinishing() && !isDestroyed()) {
-                        sheet.dismiss();
-                        reloadAccessState();
-                    }
-                }
-        );
-    }
-
-    private void syncAddedVehicleToCloudAndAccess(@NonNull String vehicleId) {
-        bgExecutor.execute(() -> {
-            Vehicle addedVehicle = vehicleRepository.getVehicleById(vehicleId);
-            if (addedVehicle == null || accountAccessRepository == null) {
-                return;
+        if (configScanHelper == null) return;
+        viewModel.checkCanAddVehicle(new AccountAccessViewModel.CanAddVehicleCallback() {
+            @Override
+            public void onCanAdd(@NonNull List<String> existingMacs) {
+                if (!isActivityAlive()) return;
+                configScanHelper.setExistingMacAddresses(existingMacs);
+                showAddVehicleModeSheet();
             }
 
-            AccountAccessEntity activeAccount = accountAccessRepository.getActiveAccount();
-            if (activeAccount == null) {
-                return;
-            }
-
-            String ownerEmail = normalizeEmail(activeAccount.getEmail());
-            if (ownerEmail.isEmpty()) {
-                return;
-            }
-
-            if (vehicleCloudSync != null) {
-                vehicleCloudSync.pushVehicle(addedVehicle, ownerEmail);
-            }
-
-            if (vehicleAccessRepository != null) {
-                int nextSlotId = vehicleAccessRepository.getVehiclesForOwner(ownerEmail).size() + 1;
-                VehicleAccessEntity accessEntity = new VehicleAccessEntity(
-                        addedVehicle.getId(),
-                        ownerEmail,
-                        "Owner Access • Slot " + nextSlotId,
-                        nextSlotId,
-                        AccessStatus.OWNER.name(),
-                        null,
-                        System.currentTimeMillis()
-                );
-                Log.i(TAG, "Created access entry for vehicle " + vehicleId);
-                vehicleAccessRepository.upsertAll(Collections.singletonList(accessEntity));
+            @Override
+            public void onLimitReached(int maxVehicles) {
+                if (!isActivityAlive()) return;
+                showToast("Maximum limit of " + maxVehicles + " vehicles reached");
             }
         });
     }
 
-    private void showManualVehicleDialog(@NonNull ScanVehiclesBottomSheet sheet) {
-        if (configScanHelper != null) {
-            configScanHelper.stopBleScan();
-        }
-
-        EditText edtName = new EditText(this);
-        edtName.setHint("Vehicle Name");
-        edtName.setInputType(InputType.TYPE_CLASS_TEXT);
-
-        EditText edtMac = new EditText(this);
-        edtMac.setHint("MAC (e.g. AA:BB:CC:DD:EE:FF)");
-        edtMac.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-
-        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
-                .setTitle("Enter Vehicle Manually")
-                .setView(buildManualVehicleInputs(edtName, edtMac))
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Add", null)
-                .show();
-
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                .setTextColor(ContextCompat.getColor(this, R.color.accent_blue));
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
-                .setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
-
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String name = edtName.getText() != null ? edtName.getText().toString().trim() : "";
-            String rawMac = edtMac.getText() != null ? edtMac.getText().toString().trim() : "";
-
-            if (!BluetoothAdapter.checkBluetoothAddress(rawMac.toUpperCase(Locale.ROOT))) {
-                edtMac.setError("Invalid MAC address format");
-                return;
-            }
-
-            edtMac.setError(null);
-            dialog.dismiss();
-            addVehicleAndFinishSheet(name, rawMac, sheet, true);
-        });
+    private void showAddVehicleModeSheet() {
+        if (!isActivityAlive()) return;
+        AddVehicleModeBottomSheet.show(getSupportFragmentManager(), this::requestBleScanPermissions);
     }
 
-    private LinearLayout buildManualVehicleInputs(@NonNull EditText edtName, @NonNull EditText edtMac) {
-        int pad = Math.round(16 * getResources().getDisplayMetrics().density);
-
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(pad, pad / 2, pad, 0);
-        container.addView(edtName);
-
-        LinearLayout.LayoutParams macParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        macParams.topMargin = pad / 2;
-        container.addView(edtMac, macParams);
-
-        return container;
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode,
-                                           @NonNull String[] permissions,
-                                           @NonNull int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode != ConfigScanHelper.REQUEST_CODE_PERMISSIONS) {
-            return;
-        }
-
-        boolean allGranted = grantResults.length > 0;
-        for (int res : grantResults) {
-            if (res != PackageManager.PERMISSION_GRANTED) {
+    private void requestBleScanPermissions() {
+        if (configScanHelper == null) return;
+        String[] requiredPermissions = configScanHelper.getRequiredPermissions();
+        boolean allGranted = true;
+        for (String permission : requiredPermissions) {
+            if (ContextCompat.checkSelfPermission(this, permission)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 allGranted = false;
                 break;
             }
         }
 
         if (allGranted) {
-            configScanHelper.openScanSheet();
+            configScanHelper.onPermissionsGranted();
+        } else {
+            blePermissionsLauncher.launch(requiredPermissions);
+        }
+    }
+
+    private void handleBlePermissionsResult(@NonNull Map<String, Boolean> grantResults) {
+        if (!isActivityAlive()) return;
+
+        boolean allGranted = !grantResults.isEmpty();
+        for (Boolean granted : grantResults.values()) {
+            if (!Boolean.TRUE.equals(granted)) {
+                allGranted = false;
+                break;
+            }
+        }
+
+        if (allGranted) {
+            if (configScanHelper != null) {
+                configScanHelper.onPermissionsGranted();
+            }
         } else {
             showToast("Bluetooth permission is required to scan for vehicles");
         }
     }
 
-    // --- Cache & UI Rendering ---
+    // --- UI Rendering ---
 
-    private void reloadAccessState() {
-        if (accountAccessRepository == null) return;
-        accountAccessRepository.getActiveAccountAsync(cached -> {
-            if (isFinishing() || isDestroyed()) return;
-            if (cached == null) {
-                renderState(null, Collections.emptyList());
-                return;
-            }
-
-            String ownerEmail = normalizeEmail(cached.getEmail());
-            OwnerProfile cachedOwner = new OwnerProfile(cached.getDisplayName(), ownerEmail);
-
-            if (vehicleAccessRepository != null && !ownerEmail.isEmpty()) {
-                vehicleAccessRepository.getAccessItemsAsync(ownerEmail, cachedVehicles -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    Log.d(TAG, "reloadAccessState: email=" + ownerEmail + ", cachedVehiclesCount=" + cachedVehicles.size());
-                    renderState(cachedOwner, cachedVehicles);
-                });
-            } else {
-                renderState(cachedOwner, Collections.emptyList());
-            }
-        });
-    }
-
-    private void persistAccountAndVehicles(@NonNull String normalizedEmail,
-                                           @NonNull OwnerProfile ownerProfile,
-                                           @NonNull List<VehicleAccessItem> vehicles,
-                                           @Nullable Runnable onComplete) {
-        if (normalizedEmail.isEmpty()) {
-            if (onComplete != null) mainHandler.post(onComplete);
-            return;
-        }
-
-        AccountAccessEntity entity = new AccountAccessEntity(
-                normalizedEmail,
-                ownerProfile.name(),
-                AccessStatus.OWNER.name(),
-                System.currentTimeMillis()
-        );
-        accountAccessRepository.upsert(entity, () -> {
-            if (vehicleAccessRepository != null && !vehicles.isEmpty()) {
-                vehicleAccessRepository.saveAccessItemsAsync(normalizedEmail, vehicles, onComplete);
-            } else if (onComplete != null) {
-                onComplete.run();
-            }
-        });
-    }
-
-    @NonNull
-    private String normalizeEmail(@Nullable String email) {
-        return email != null ? email.trim().toLowerCase(Locale.ROOT) : "";
+    private boolean isActivityAlive() {
+        return !isFinishing() && !isDestroyed();
     }
 
     private void renderState(@Nullable OwnerProfile owner, @NonNull List<VehicleAccessItem> vehicles) {

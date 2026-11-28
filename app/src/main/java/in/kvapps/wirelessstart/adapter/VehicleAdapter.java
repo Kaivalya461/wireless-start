@@ -39,6 +39,8 @@ import in.kvapps.wirelessstart.view.GlowCardView;
 public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdapter.VehicleViewHolder> {
 
     private final VehicleActionListener listener;
+    private final PreferenceManager preferenceManager;
+    private final VehicleDistanceManager vehicleDistanceManager;
     private final Handler handler = new Handler(Looper.getMainLooper());
     protected static List<ConnectionState> lastSeenEligibleStatusList = List.of(ConnectionState.DISCONNECTED, ConnectionState.SCANNING);
     public static final String PAYLOAD_VOLTAGE = "PAYLOAD_VOLTAGE";
@@ -53,9 +55,13 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
         void onCommandLogsClick(Vehicle vehicle, int position);
     }
 
-    public VehicleAdapter(VehicleActionListener listener) {
+    public VehicleAdapter(VehicleActionListener listener,
+                          PreferenceManager preferenceManager,
+                          VehicleDistanceManager vehicleDistanceManager) {
         super(DIFF_CALLBACK);
         this.listener = listener;
+        this.preferenceManager = preferenceManager;
+        this.vehicleDistanceManager = vehicleDistanceManager;
     }
 
     private static final DiffUtil.ItemCallback<VehicleWithSettings> DIFF_CALLBACK = new DiffUtil.ItemCallback<>() {
@@ -137,7 +143,8 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
     @Override
     public void onBindViewHolder(@NonNull VehicleViewHolder holder, int position) {
         VehicleWithSettings item = getItem(position);
-        holder.bind(item.getVehicle(), item.getVehicleSettings(), listener, position);
+        holder.bind(item.getVehicle(), item.getVehicleSettings(), listener, position,
+                preferenceManager, vehicleDistanceManager);
     }
 
     public void triggerCooldown(Vehicle vehicle, long cooldownMillis) {
@@ -220,7 +227,8 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
             statusBarParent = (ViewGroup) viewStatusBar.getParent();
         }
 
-        public void bind(Vehicle vehicle, VehicleSettings settings, VehicleActionListener listener, int position) {
+        public void bind(Vehicle vehicle, VehicleSettings settings, VehicleActionListener listener, int position,
+                         PreferenceManager preferenceManager, VehicleDistanceManager vehicleDistanceManager) {
             txtVehicleName.setText(vehicle.getName() != null ? vehicle.getName() : "Unit #" + vehicle.getId());
 
             VehicleControlType controlType = VehicleControlType.START_STOP; // default fallback
@@ -235,9 +243,6 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
             // Set button texts dynamically from the enum
             btnStart.setText(controlType.getPrimaryActionText());
             btnStop.setText(controlType.getSecondaryActionText());
-
-            MyApplication app = (MyApplication) itemView.getContext().getApplicationContext();
-            PreferenceManager preferenceManager = app.getPreferenceManager();
 
             ConnectionStateRepository.DeviceConnectionState connectionState =
                     ConnectionStateRepository.getInstance().getState(vehicle.getMacAddress());
@@ -260,7 +265,7 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
                 currentAnimatedWidth = 0f;
             }
 
-            updateConnectionState(vehicle, state, liveRssi, settings);
+            updateConnectionState(vehicle, state, liveRssi, settings, vehicleDistanceManager);
 
             boolean isActive = vehicle.isDefault();
             txtActiveBadge.setVisibility(isActive ? View.VISIBLE : View.GONE);
@@ -321,7 +326,7 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
             return statusText;
         }
 
-        public void updateConnectionState(Vehicle vehicle, ConnectionState state, int rssiValue, VehicleSettings settings) {
+        public void updateConnectionState(Vehicle vehicle, ConnectionState state, int rssiValue, VehicleSettings settings, VehicleDistanceManager vehicleDistanceManager) {
             viewStatusBar.animate().cancel();
             if (activeAnimator != null) {
                 activeAnimator.cancel();
@@ -330,7 +335,7 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
 
             int parentWidth = statusBarParent.getWidth();
             if (parentWidth == 0) {
-                statusBarParent.post(() -> updateConnectionState(vehicle, state, rssiValue, settings));
+                statusBarParent.post(() -> updateConnectionState(vehicle, state, rssiValue, settings, vehicleDistanceManager));
                 return;
             }
 
@@ -358,7 +363,7 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
                     colorRes = R.color.status_nearby;
                     viewStatusBar.setBackgroundColor(ContextCompat.getColor(itemView.getContext(), colorRes));
 
-                    int smoothWidth = VehicleDistanceManager.getInstance()
+                    int smoothWidth = vehicleDistanceManager
                             .getSmoothedWidth(vehicle.getMacAddress(), rssiValue, parentWidth, settings.getConnectRssiThreshold());
 
                     if (currentAnimatedWidth == 0f && startWidth > 0) {

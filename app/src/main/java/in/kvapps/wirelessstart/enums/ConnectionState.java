@@ -6,7 +6,8 @@ public enum ConnectionState {
     DISCONNECTED("Disconnected"),
     SCANNING("Scanning..."),
     NEARBY_FAR_AWAY("Nearby (Far Away)"),
-    RECONNECTING("Reconnecting...");
+    RECONNECTING("Reconnecting..."),
+    CONNECTED_NO_AUTH("Connected (Without Authentication)");
 
     private final String displayName;
 

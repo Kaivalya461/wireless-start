@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import in.kvapps.wirelessstart.enums.BleAuthPacket;
 import in.kvapps.wirelessstart.enums.BleCommand;
 import in.kvapps.wirelessstart.shared.Constants;
 
@@ -230,7 +231,7 @@ public class BleDeviceSession {
     /**
      * Request the current persistent configuration from the esp32/nRF52 device.
      */
-    public void fetchVehicleConfig() {
+    public void requestVehicleConfig() {
         sendCommand(BleCommand.GET_CONFIG.getCommandId(), "GET_CONFIG".getBytes(),
                 () -> Log.d(TAG, "GET_CONFIG command ACKed."),
                 () -> Log.e(TAG, "GET_CONFIG command failed/timed out.")
@@ -256,6 +257,15 @@ public class BleDeviceSession {
     // Overloaded variant without explicit parameters
     public void requestPowerState() {
         requestPowerState(null, null);
+    }
+
+    public boolean requestAuthChallenge() {
+        byte[] authReq = BleAuthPacket.AUTH_REQ.getWireBytes();
+        return writePayloadToGatt(authReq);
+    }
+
+    public boolean sendAuthChallengeResponse(byte[] payload) {
+        return writePayloadToGatt(payload);
     }
 
     public void sendTextCommand(String commandText, Runnable onSuccess, Runnable onFailure) {
@@ -305,5 +315,9 @@ public class BleDeviceSession {
                 }
             }, delayMillis);
         }
+    }
+
+    public BluetoothGattCharacteristic getCommandCharacteristic() {
+        return commandCharacteristic;
     }
 }

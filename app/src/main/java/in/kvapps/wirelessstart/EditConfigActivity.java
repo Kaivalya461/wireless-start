@@ -24,10 +24,14 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import javax.inject.Inject;
+
+import dagger.hilt.android.AndroidEntryPoint;
 import in.kvapps.wirelessstart.adapter.VehicleConfigAdapter;
 import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.ble.ConnectionStateRepository;
 import in.kvapps.wirelessstart.ble.VehicleDistanceManager;
+import in.kvapps.wirelessstart.ble.security.TrustedUserStore;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.enums.VehicleControlType;
 import in.kvapps.wirelessstart.model.AccountAccessEntity;
@@ -37,6 +41,7 @@ import in.kvapps.wirelessstart.repository.AccountAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
 
+@AndroidEntryPoint
 public class EditConfigActivity extends AppCompatActivity {
     private static final String TAG = "EditConfigActivity";
 
@@ -52,12 +57,14 @@ public class EditConfigActivity extends AppCompatActivity {
     private RecyclerView recyclerViewVehicles;
 
     // Managers & Repositories
-    private PreferenceManager prefs;
-    private VehicleRepository vehicleRepository;
-    private BleManager bleManager;
+    @Inject PreferenceManager prefs;
+    @Inject VehicleRepository vehicleRepository;
+    @Inject BleManager bleManager;
+    @Inject VehicleDistanceManager vehicleDistanceManager;
+    @Inject AccountAccessRepository accountAccessRepository;
+    @Inject VehicleAccessRepository vehicleAccessRepository;
+    @Inject TrustedUserStore trustedUserStore;
     private VehicleConfigAdapter vehicleConfigAdapter;
-    private AccountAccessRepository accountAccessRepository;
-    private VehicleAccessRepository vehicleAccessRepository;
 
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -75,21 +82,11 @@ public class EditConfigActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_edit_config);
 
-        initDependencies();
         initViews();
         setupResourcesData();
         setupVehicleRecyclerView();
         loadInitialVehiclesAndSelection();
         setupListeners();
-    }
-
-    private void initDependencies() {
-        MyApplication app = (MyApplication) getApplication();
-        prefs = app.getPreferenceManager();
-        bleManager = app.getBleManager();
-        vehicleRepository = app.getVehicleRepository();
-        accountAccessRepository = app.getAccountAccessRepository();
-        vehicleAccessRepository = app.getVehicleAccessRepository();
     }
 
     private void initViews() {
@@ -236,6 +233,7 @@ public class EditConfigActivity extends AppCompatActivity {
                 AccountAccessEntity activeAccount = accountAccessRepository.getActiveAccount();
                 if (activeAccount != null) {
                     vehicleAccessRepository.deleteAccessForVehicle(activeAccount.getEmail(), vehicle.getId());
+                    trustedUserStore.removeByMac(vehicle.getMacAddress());
                 }
             }
 
@@ -358,7 +356,7 @@ public class EditConfigActivity extends AppCompatActivity {
             var vehicle = vehicleRepository.getVehicleById(targetVehicleId);
             // Update the cache threshold value
             if (vehicle != null) {
-                VehicleDistanceManager.getInstance().preloadVehicleThresholds(
+                vehicleDistanceManager.preloadVehicleThresholds(
                         vehicle.getMacAddress(), connectRssi, disconnectRssi
                 );
             }

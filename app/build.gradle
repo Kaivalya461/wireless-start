@@ -1,22 +1,23 @@
 plugins {
     alias(libs.plugins.android.application)
     id 'com.google.gms.google-services'
+    id 'com.google.dagger.hilt.android'
 }
 
 android {
     namespace 'in.kvapps.wirelessstart'
     compileSdk {
-        version = release(36) {
+        version = release(37) {
             minorApiLevel = 1
         }
     }
 
     defaultConfig {
         applicationId "in.kvapps.wirelessstart"
-        minSdk 26
+        minSdk 31
         targetSdk 36
-        versionCode 11
-        versionName "4.3"
+        versionCode 12
+        versionName "5.0"
         // Read from local.properties using Groovy syntax
         Properties properties = new Properties()
         if (project.rootProject.file('local.properties').exists()) {
@@ -61,8 +62,13 @@ dependencies {
     implementation libs.androidx.room.runtime
     annotationProcessor libs.androidx.room.compiler
     implementation libs.gson
-    implementation libs.firebase.bom
+    implementation platform(libs.firebase.bom)
+    implementation libs.firebase.auth
     implementation libs.google.firebase.firestore
+    implementation(libs.okhttp)
+    implementation libs.hilt.android
+    annotationProcessor libs.hilt.compiler
+    implementation libs.androidx.recyclerview
 
     // Google Wearable Sync Data Pipeline API
     implementation 'com.google.android.gms:play-services-wearable:19.0.0'

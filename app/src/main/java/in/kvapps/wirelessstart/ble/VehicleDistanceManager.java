@@ -6,7 +6,10 @@ import android.os.SystemClock;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-import in.kvapps.wirelessstart.MyApplication;
+import javax.inject.Inject;
+import javax.inject.Singleton;
+
+import dagger.hilt.android.qualifiers.ApplicationContext;
 import in.kvapps.wirelessstart.ble.distance.ClosestVehicleSelector;
 import in.kvapps.wirelessstart.ble.distance.ForceDisconnectMonitor;
 import in.kvapps.wirelessstart.ble.distance.ProximityMonitor;
@@ -16,6 +19,7 @@ import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
 import in.kvapps.wirelessstart.util.RssiFilter;
 
+@Singleton
 public class VehicleDistanceManager {
     private static final long STALE_RSSI_MS = 2000L;
 
@@ -30,8 +34,6 @@ public class VehicleDistanceManager {
     private static final int REQUIRED_CLOSEST_SWITCH_POLLS = 2; // ~0.8s at 400ms/poll
     private static final int MIN_CLOSEST_RSSI_DBM = -80;
 
-    private static volatile VehicleDistanceManager instance;
-
     private final Context context;
     private final PreferenceManager preferenceManager;
     private final VehicleRepository vehicleRepository;
@@ -45,11 +47,13 @@ public class VehicleDistanceManager {
     private final ForceDisconnectMonitor forceDisconnectMonitor;
     private final ClosestVehicleSelector closestVehicleSelector;
 
-    private VehicleDistanceManager(Context context) {
-        this.context = context.getApplicationContext();
-        MyApplication app = (MyApplication) this.context;
-        this.preferenceManager = app.getPreferenceManager();
-        this.vehicleRepository = app.getVehicleRepository();
+    @Inject
+    public VehicleDistanceManager(@ApplicationContext Context context,
+                                  PreferenceManager preferenceManager,
+                                  VehicleRepository vehicleRepository) {
+        this.context = context;
+        this.preferenceManager = preferenceManager;
+        this.vehicleRepository = vehicleRepository;
 
         VehicleEventRepository eventRepository = VehicleEventRepository.getInstance();
 
@@ -84,29 +88,6 @@ public class VehicleDistanceManager {
                 REQUIRED_CLOSEST_SWITCH_POLLS,
                 MIN_CLOSEST_RSSI_DBM
         );
-    }
-
-    public static VehicleDistanceManager getInstance(Context context) {
-        VehicleDistanceManager local = instance;
-        if (local == null) {
-            synchronized (VehicleDistanceManager.class) {
-                local = instance;
-                if (local == null) {
-                    local = new VehicleDistanceManager(context);
-                    instance = local;
-                }
-            }
-        }
-        return local;
-    }
-
-    public static VehicleDistanceManager getInstance() {
-        VehicleDistanceManager local = instance;
-        if (local == null) {
-            throw new IllegalStateException(
-                    "VehicleDistanceManager must be initialized with context first via getInstance(Context)");
-        }
-        return local;
     }
 
     public void updateVehicleRssi(String macAddress, boolean isConnected, int rawRssi) {

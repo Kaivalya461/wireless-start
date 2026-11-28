@@ -8,6 +8,10 @@ import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import javax.inject.Inject;
+import javax.inject.Singleton;
+
+import dagger.hilt.android.qualifiers.ApplicationContext;
 import in.kvapps.wirelessstart.MyApplication;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.dto.VehicleEventData;
@@ -15,6 +19,7 @@ import in.kvapps.wirelessstart.enums.VehicleEventType;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
 
+@Singleton
 public class BackgroundVehicleEventManager implements VehicleEventRepository.VehicleEventListener {
     private static final String TAG = "VehicleEventRouter";
     private static BackgroundVehicleEventManager instance;
@@ -24,21 +29,17 @@ public class BackgroundVehicleEventManager implements VehicleEventRepository.Veh
     private final VehicleRepository vehicleRepository;
     private final PreferenceManager preferenceManager;
 
-    private BackgroundVehicleEventManager(Context context) {
+    @Inject
+    public BackgroundVehicleEventManager(@ApplicationContext Context context,
+                                         BleManager bleManager,
+                                         VehicleRepository vehicleRepository,
+                                         PreferenceManager preferenceManager) {
         this.context = context.getApplicationContext();
-        MyApplication app = (MyApplication) this.context;
-        this.bleManager = app.getBleManager();
-        this.vehicleRepository = app.getVehicleRepository();
-        this.preferenceManager = app.getPreferenceManager();
+        this.bleManager = bleManager;
+        this.vehicleRepository = vehicleRepository;
+        this.preferenceManager = preferenceManager;
         // Register permanently at the application level
         VehicleEventRepository.getInstance().addListener(this);
-    }
-
-    public static synchronized BackgroundVehicleEventManager getInstance(Context context) {
-        if (instance == null) {
-            instance = new BackgroundVehicleEventManager(context);
-        }
-        return instance;
     }
 
     @Override
@@ -76,7 +77,15 @@ public class BackgroundVehicleEventManager implements VehicleEventRepository.Veh
                 break;
 
             case CONNECTION_SUCCESS:
-                startOnConnectInitSequence(macAddress);
+                if (!vehicle.isInitialConfigComplete()) {
+                    startFirstTimeSetup(macAddress);
+                } else {
+                    startOnConnectInitSequence(macAddress);
+                }
+                break;
+
+            case CONNECTION_SUCCESS_NO_AUTH:
+                Log.d(TAG, "CONNECTION_SUCCESS_NO_AUTH Received, Waiting for AUTH_OK from the firmware");
                 break;
 
             case DISCONNECT_THRESHOLD_EXCEEDED:
@@ -112,6 +121,17 @@ public class BackgroundVehicleEventManager implements VehicleEventRepository.Veh
                     () -> session.requestScheduleFromEsp32(),
                     () -> VehicleEventRepository.getInstance().emitEvent(macAddress, READY_FOR_CONTROL)
             );
+        }
+    }
+
+    private void startFirstTimeSetup(@Nullable String macAddress) {
+        if (bleManager == null || macAddress == null) {
+            return;
+        }
+
+        BleDeviceSession session = bleManager.getSession(macAddress);
+        if (session != null) {
+            session.requestVehicleConfig();
         }
     }
 }

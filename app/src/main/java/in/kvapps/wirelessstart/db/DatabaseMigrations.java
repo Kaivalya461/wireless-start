@@ -115,4 +115,19 @@ public class DatabaseMigrations {
             db.execSQL("CREATE INDEX IF NOT EXISTS `index_vehicle_access_ownerEmail` ON `vehicle_access` (`ownerEmail`)");
         }
     };
+
+    public static final Migration MIGRATION_10_11 = new Migration(10, 11) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            db.execSQL("ALTER TABLE vehicles ADD COLUMN is_active INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE vehicles ADD COLUMN pending_initial_config INTEGER NOT NULL DEFAULT 0");
+        }
+    };
+
+    public static final Migration MIGRATION_11_12 = new Migration(11, 12) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            db.execSQL("ALTER TABLE `vehicles` ADD COLUMN `initial_config_complete` INTEGER NOT NULL DEFAULT 0");
+        }
+    };
 }

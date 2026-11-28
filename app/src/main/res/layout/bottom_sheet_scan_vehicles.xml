@@ -48,24 +48,13 @@
         app:indicatorColor="#4A90E2"
         app:trackColor="#333333" />
 
-    <TextView
-        android:id="@+id/txt_empty_scan"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center"
-        android:paddingTop="20dp"
-        android:paddingBottom="8dp"
-        android:text="Scanning for nearby WirelessStart modules..."
-        android:textColor="#9E9E9E"
-        android:textSize="13sp"
-        android:visibility="visible" />
-
     <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_enter_manually"
         style="@style/Widget.Material3.Button.OutlinedButton"
         android:layout_width="match_parent"
         android:layout_height="44dp"
-        android:layout_marginBottom="12dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="4dp"
         android:text="Enter Manually"
         android:textColor="#4A90E2"
         android:visibility="gone"
@@ -73,11 +62,36 @@
         app:strokeColor="#4A90E2"
         app:strokeWidth="1dp" />
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/recycler_scanned_devices"
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="260dp"
+        android:layout_marginTop="8dp">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recycler_scanned_devices"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <TextView
+            android:id="@+id/txt_empty_scan"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:padding="16dp"
+            android:text="Scanning for nearby WirelessStart modules..."
+            android:textColor="#9E9E9E"
+            android:textSize="13sp" />
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/txt_connect_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
+        android:gravity="center"
+        android:textColor="#FF6B6B"
+        android:textSize="12sp"
         android:visibility="gone" />
 
     <com.google.android.material.button.MaterialButton

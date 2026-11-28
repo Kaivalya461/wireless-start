@@ -20,18 +20,20 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import javax.inject.Inject;
+
+import dagger.hilt.android.AndroidEntryPoint;
 import in.kvapps.wirelessstart.adapter.VehicleAdapter;
 import in.kvapps.wirelessstart.ble.BleCommandManager;
 import in.kvapps.wirelessstart.ble.BleDeviceSession;
 import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.ble.ConnectionStateRepository;
+import in.kvapps.wirelessstart.ble.VehicleDistanceManager;
 import in.kvapps.wirelessstart.ble.VehicleUiConnectionManager;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.db.VoltageDbHelper;
@@ -48,6 +50,7 @@ import in.kvapps.wirelessstart.util.AppLogger;
 import in.kvapps.wirelessstart.util.FeedbackUtils;
 import in.kvapps.wirelessstart.util.PermissionUtils;
 
+@AndroidEntryPoint
 public class MainActivity extends AppCompatActivity implements BleManager.BleListener, VehicleUiConnectionManager.ConnectionLifecycleListener {
     private static final String TAG = Constants.PHONE_MAIN_ACTIVITY_TAG;
 
@@ -59,17 +62,20 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     private RecyclerView recyclerVehicles;
     private VehicleAdapter vehicleAdapter;
 
+    // Managers
+    @Inject BleManager bleManager;
+    @Inject VehicleRepository vehicleRepository;
+    @Inject PreferenceManager preferenceManager;
+    @Inject BleCommandManager bleCommandManager;
+    @Inject VehicleDistanceManager vehicleDistanceManager;
+    @Inject CommandLogsRepository commandLogRepository;
+    @Inject DeviceProtocolHandler deviceProtocolHandler;
+
     // Architecture & Helpers
     private VoltageDbHelper dbHelper;
-    private BleManager bleManager;
-    private VehicleRepository vehicleRepository;
-    private DeviceProtocolHandler protocolHandler;
-    private PreferenceManager preferenceManager;
     private VehicleUiConnectionManager connectionManager;
-    private BleCommandManager bleCommandManager;
     private boolean isTelemetryEnabled = false;
     private static boolean isAppInForeground = false;
-    private final Set<String> pendingFirstTimeConfigVehicles = new HashSet<>();
     private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
 
     private final ActivityResultLauncher<String[]> requestPermissionsLauncher =
@@ -105,7 +111,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
                 if (result.getResultCode() == RESULT_OK && result.getData() != null) {
                     String newVehicleId = result.getData().getStringExtra("EXTRA_NEW_VEHICLE_ID");
                     if (newVehicleId != null) {
-                        pendingFirstTimeConfigVehicles.add(newVehicleId);
                         bleManager.refreshVehiclesScan();
                     }
                 }
@@ -128,87 +133,13 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
 
     private void initDependencies() {
         dbHelper = new VoltageDbHelper(this);
-        MyApplication app = (MyApplication) getApplication();
-
-        preferenceManager = app.getPreferenceManager();
-        bleManager = app.getBleManager();
-        vehicleRepository = app.getVehicleRepository();
-        bleCommandManager = app.getBleCommandManager();
         isTelemetryEnabled = preferenceManager.isTelemetryEnabled();
 
         if (bleManager != null) {
             bleManager.setListener(this);
         }
 
-        protocolHandler = new DeviceProtocolHandler(this, new DeviceProtocolHandler.ProtocolListener() {
-            @Override
-            public void onVoltageReady(String mac, float voltage) {
-                if (isTelemetryEnabled) {
-                    long now = System.currentTimeMillis();
-
-                    // 1. Offload SQLite disk write to the background thread executor
-                    backgroundExecutor.execute(() -> {
-                        if (dbHelper != null) {
-                            dbHelper.insertReading(mac, now, voltage);
-                        }
-                    });
-
-                    // 2. Perform targeted UI update on the main thread when foregrounded
-                    if (!isAppInForeground) return;
-                    runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        List<VehicleWithSettings> currentList = vehicleAdapter.getCurrentList();
-                        for (int i = 0; i < currentList.size(); i++) {
-                            VehicleWithSettings item = currentList.get(i);
-                            if (item.getVehicle() != null && mac.equalsIgnoreCase(item.getVehicle().getMacAddress())) {
-                                item.getVehicle().setVoltage(String.format(Locale.getDefault(), "%.2fV", voltage));
-                                vehicleAdapter.notifyItemChanged(i, VehicleAdapter.PAYLOAD_VOLTAGE);
-                                break;
-                            }
-                        }
-                    });
-                }
-            }
-
-            @Override
-            public void onProtocolLog(String message) {
-                onLog(message);
-            }
-
-            @Override
-            public void onVehicleConfigReceived(String macAddress, String deviceName, boolean startEnabled, boolean stopEnabled,
-                                                boolean battEnabled, boolean powerSwitchEnabled, boolean supportsAck) {
-                vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
-                    if (vehicle == null) return;
-                    vehicleRepository.saveVehicleConfigSettingsAsync(
-                            vehicle.getId(), startEnabled, stopEnabled, powerSwitchEnabled, supportsAck,
-                            () -> {
-                                pendingFirstTimeConfigVehicles.remove(vehicle.getId());
-                                if (!isFinishing() && !isDestroyed()) {
-                                    handleReconnect(vehicle);
-                                }
-                            }
-                    );
-                });
-            }
-
-            @Override
-            public void onPowerStateReceived(String macAddress, boolean isPoweredOn) {
-                if (!isAppInForeground) return;
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    List<VehicleWithSettings> currentList = vehicleAdapter.getCurrentList();
-                    for (int i = 0; i < currentList.size(); i++) {
-                        VehicleWithSettings item = currentList.get(i);
-                        if (item.getVehicle() != null && macAddress.equalsIgnoreCase(item.getVehicle().getMacAddress())) {
-                            item.getVehicle().setPoweredOn(isPoweredOn);
-                            vehicleAdapter.notifyItemChanged(i);
-                            break;
-                        }
-                    }
-                });
-            }
-        });
+        deviceProtocolHandler.setListener(getDPHListener());
 
         if (preferenceManager.isForegroundServiceEnabled()) {
             startForegroundService(new Intent(this, in.kvapps.wirelessstart.ble.BleForegroundService.class));
@@ -255,7 +186,9 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
                 intent.putExtra(VehicleCommandLogActivity.EXTRA_MAC_ADDRESS, vehicle.getMacAddress());
                 startActivity(intent);
             }
-        });
+        },
+                preferenceManager,
+                vehicleDistanceManager);
 
         recyclerVehicles.setLayoutManager(new LinearLayoutManager(this));
         recyclerVehicles.setAdapter(vehicleAdapter);
@@ -284,10 +217,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     public void onServicesReady(Vehicle vehicle) {
         runOnUiThread(() -> {
             if (isFinishing() || isDestroyed()) return;
-            BleDeviceSession session = bleManager.getSession(vehicle.getMacAddress());
-            if (session != null && pendingFirstTimeConfigVehicles.contains(vehicle.getId())) {
-                session.fetchVehicleConfig();
-            }
 
             FeedbackUtils.triggerDoubleVibrate(this);
             FeedbackUtils.showConnectionNotification(this, true, 0L, isAppInForeground);
@@ -300,6 +229,7 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
         super.onResume();
         isAppInForeground = true;
         connectionManager.register();
+        deviceProtocolHandler.setListener(getDPHListener());
 
         if (bleManager != null) {
             bleManager.setListener(this);
@@ -319,6 +249,7 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
         super.onPause();
         isAppInForeground = false;
         connectionManager.unregister();
+        deviceProtocolHandler.setListener(null);
     }
 
     @Override
@@ -347,7 +278,7 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
 
     @Override
     public void onDataReceived(String macAddress, byte[] rawData) {
-        if (protocolHandler != null) protocolHandler.parseIncomingData(macAddress, rawData);
+        if (deviceProtocolHandler != null) deviceProtocolHandler.parseIncomingData(macAddress, rawData);
     }
 
     // --- Actions & Helpers ---
@@ -503,7 +434,7 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
             }, 20000);
         }
 
-        backgroundExecutor.execute(() -> CommandLogsRepository.getInstance(getApplicationContext()).pruneOldLogs());
+        backgroundExecutor.execute(() -> commandLogRepository.pruneOldLogs());
     }
 
     private void showPopupMenu(View v) {
@@ -537,5 +468,90 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
                 accountAccessLauncher.launch(new Intent(this, AccountAccessActivity.class));
             }
         });
+    }
+
+    private final DeviceProtocolHandler.ProtocolListener protocolListener =
+            new DeviceProtocolHandler.ProtocolListener() {
+                @Override
+                public void onVoltageReady(String mac, float voltage) {
+                    if (!isTelemetryEnabled || mac == null) return;
+                    long now = System.currentTimeMillis();
+
+                    backgroundExecutor.execute(() -> {
+                        if (dbHelper != null) {
+                            dbHelper.insertReading(mac, now, voltage);
+                        }
+                    });
+
+                    if (!isAppInForeground) return;
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        List<VehicleWithSettings> currentList = vehicleAdapter.getCurrentList();
+                        if (currentList == null) return;
+                        for (int i = 0; i < currentList.size(); i++) {
+                            VehicleWithSettings item = currentList.get(i);
+                            if (item != null && item.getVehicle() != null
+                                    && mac.equalsIgnoreCase(item.getVehicle().getMacAddress())) {
+                                item.getVehicle().setVoltage(String.format(Locale.getDefault(), "%.2fV", voltage));
+                                vehicleAdapter.notifyItemChanged(i, VehicleAdapter.PAYLOAD_VOLTAGE);
+                                break;
+                            }
+                        }
+                    });
+                }
+
+                @Override
+                public void onProtocolLog(String message) {
+                    onLog(message);
+                }
+
+                @Override
+                public void onVehicleConfigReceived(String macAddress, String deviceName, boolean startEnabled, boolean stopEnabled,
+                                                    boolean battEnabled, boolean powerSwitchEnabled, boolean supportsAck) {
+                    if (isFinishing() || isDestroyed() || macAddress == null) return;
+
+                    vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (vehicle == null || vehicle.isInitialConfigComplete()) return;
+
+                        String vehicleId = vehicle.getId();
+                        vehicleRepository.saveVehicleConfigAndUpdateInitialConfigCompleteAsync(
+                                vehicleId,
+                                startEnabled,
+                                stopEnabled,
+                                powerSwitchEnabled,
+                                supportsAck,
+                                true,
+                                () -> {
+                                    if (!isFinishing() && !isDestroyed()) {
+                                        handleReconnect(vehicle);
+                                    }
+                                }
+                        );
+                    });
+                }
+
+                @Override
+                public void onPowerStateReceived(String macAddress, boolean isPoweredOn) {
+                    if (!isAppInForeground || macAddress == null) return;
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        List<VehicleWithSettings> currentList = vehicleAdapter.getCurrentList();
+                        if (currentList == null) return;
+                        for (int i = 0; i < currentList.size(); i++) {
+                            VehicleWithSettings item = currentList.get(i);
+                            if (item != null && item.getVehicle() != null
+                                    && macAddress.equalsIgnoreCase(item.getVehicle().getMacAddress())) {
+                                item.getVehicle().setPoweredOn(isPoweredOn);
+                                vehicleAdapter.notifyItemChanged(i);
+                                break;
+                            }
+                        }
+                    });
+                }
+            };
+
+    public DeviceProtocolHandler.ProtocolListener getDPHListener() {
+        return protocolListener;
     }
 }

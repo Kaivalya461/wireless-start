@@ -23,8 +23,10 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import javax.inject.Inject;
+
+import dagger.hilt.android.AndroidEntryPoint;
 import in.kvapps.wirelessstart.MainActivity;
-import in.kvapps.wirelessstart.MyApplication;
 import in.kvapps.wirelessstart.R;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.enums.ConnectionState;
@@ -35,7 +37,11 @@ import in.kvapps.wirelessstart.shared.Constants;
 import in.kvapps.wirelessstart.util.AppLogger;
 import in.kvapps.wirelessstart.util.UiUtils;
 
+@AndroidEntryPoint
 public class BleForegroundService extends Service implements ConnectionStateRepository.OnConnectionStateChangedListener {
+    @Inject VehicleRepository vehicleRepository;
+    @Inject BleManager bleManager;
+    @Inject PreferenceManager preferenceManager;
 
     private static final String TAG = "BleForegroundService";
     private static final String CHANNEL_ID = "ble_foreground_channel";
@@ -76,8 +82,7 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
         }
 
         // 1. MANDATORY: Call startForeground immediately without blocking on Room
-        BleManager manager = getBleManager();
-        ScanHealth initialHealth = (manager != null && !manager.isBluetoothEnabled())
+        ScanHealth initialHealth = (bleManager != null && !bleManager.isBluetoothEnabled())
                 ? ScanHealth.FAILURE
                 : ScanHealth.HEALTHY;
         currentHealth = initialHealth;
@@ -186,8 +191,7 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
         currentHealth = health;
         serviceExecutor.execute(() -> {
             List<Vehicle> vehicles = fetchVehiclesSafely();
-            BleManager manager = getBleManager();
-            int connectedCount = countConnectedVehicles(vehicles, manager);
+            int connectedCount = countConnectedVehicles(vehicles, bleManager);
             int totalVehicles = vehicles.size();
 
             Notification notification = buildNotification(health, vehicles, connectedCount, totalVehicles);
@@ -199,25 +203,24 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
     }
 
     private void triggerInitialConnection() {
-        BleManager manager = getBleManager();
-        if (manager == null) return;
+        if (bleManager == null) return;
 
-        if (!manager.isBluetoothEnabled()) {
+        if (!bleManager.isBluetoothEnabled()) {
             AppLogger.logToDatabaseAndLogcat(this, TAG, "[BLE BACKGROUND] System Alert: Please turn on phone Bluetooth.");
             updateForegroundNotification(ScanHealth.FAILURE);
             return;
         }
 
         serviceExecutor.execute(() -> {
-            PreferenceManager preferenceManager = new PreferenceManager(getApplicationContext());
             List<Vehicle> vehicles = fetchVehiclesSafely();
-            boolean hasDisconnectedVehicle = hasAnyDisconnectedVehicle(vehicles, manager);
+            boolean hasDisconnectedVehicle = hasAnyDisconnectedVehicle(vehicles, bleManager);
 
-            if (preferenceManager.isAutoConnectEnabled() && !vehicles.isEmpty() && hasDisconnectedVehicle) {
-                manager.startMultiVehicleScan();
+            if (preferenceManager != null && preferenceManager.isAutoConnectEnabled()
+                    && !vehicles.isEmpty() && hasDisconnectedVehicle) {
+                bleManager.startMultiVehicleScan();
             }
 
-            int connectedCount = countConnectedVehicles(vehicles, manager);
+            int connectedCount = countConnectedVehicles(vehicles, bleManager);
             Notification notification = buildNotification(currentHealth, vehicles, connectedCount, vehicles.size());
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm != null) {
@@ -229,23 +232,21 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
     // Method executed when user clicks "Recover Scan" on the notification
     private void triggerManualScanRecovery() {
         Log.i(TAG, "Manual Scan Recovery triggered by user from notification.");
-        BleManager manager = getBleManager();
-        if (manager == null) return;
+        if (bleManager == null) return;
 
         serviceExecutor.execute(() -> {
             List<Vehicle> vehicles = fetchVehiclesSafely();
             if (vehicles.isEmpty()) return;
 
-            manager.release();
-            manager.startMultiVehicleScan();
+            bleManager.release();
+            bleManager.startMultiVehicleScan();
             updateForegroundNotification(ScanHealth.HEALTHY);
         });
     }
 
     private void performWatchdogCheck() {
         Log.i(TAG, "Watchdog Check: Evaluating background BLE health across all vehicles...");
-        BleManager manager = getBleManager();
-        if (manager == null) return;
+        if (bleManager == null) return;
 
         serviceExecutor.execute(() -> {
             List<Vehicle> vehicles = fetchVehiclesSafely();
@@ -254,7 +255,7 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
                 return;
             }
 
-            ScanHealth health = evaluateScanHealth(manager, vehicles);
+            ScanHealth health = evaluateScanHealth(bleManager, vehicles);
             currentHealth = health;
 
             if (health == ScanHealth.FAILURE || health == ScanHealth.WARNING) {
@@ -265,8 +266,8 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
                 return;
             }
 
-            if (hasAnyDisconnectedVehicle(vehicles, manager)) {
-                manager.startMultiVehicleScan();
+            if (hasAnyDisconnectedVehicle(vehicles, bleManager)) {
+                bleManager.startMultiVehicleScan();
             }
             updateForegroundNotification(health);
         });
@@ -320,7 +321,6 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
     }
 
     private List<Vehicle> fetchVehiclesSafely() {
-        VehicleRepository vehicleRepository = getVehicleRepository();
         if (vehicleRepository == null) {
             return Collections.emptyList();
         }
@@ -331,10 +331,9 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
     private void forceStopApp() {
         cancelWatchdogAlarm();
 
-        BleManager manager = getBleManager();
-        if (manager != null) {
-            manager.setListener(null);
-            manager.release();
+        if (bleManager != null) {
+            bleManager.setListener(null);
+            bleManager.release();
         }
 
         stopForeground(true);
@@ -342,18 +341,6 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
 
         android.os.Process.killProcess(android.os.Process.myPid());
         System.exit(0);
-    }
-
-    @Nullable
-    private BleManager getBleManager() {
-        MyApplication app = (MyApplication) getApplication();
-        return app != null ? app.getBleManager() : null;
-    }
-
-    @Nullable
-    private VehicleRepository getVehicleRepository() {
-        MyApplication app = (MyApplication) getApplication();
-        return app != null ? app.getVehicleRepository() : null;
     }
 
     private Notification buildNotification(ScanHealth health, List<Vehicle> vehicles, int connectedCount, int totalVehicles) {
@@ -370,9 +357,6 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
                 this, 1, forceStopIntent,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
         );
-
-        PreferenceManager preferenceManager = new PreferenceManager(getApplicationContext());
-        BleManager bleManager = getBleManager();
 
         String healthStr = "Healthy";
         if (health == ScanHealth.WARNING) {
@@ -397,7 +381,9 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
             if (isConnected) {
                 line = String.format(Locale.getDefault(), "• %s: Connected", v.getName());
             } else {
-                long lastSeen = preferenceManager.getLastSeenTimestamp(v.getMacAddress());
+                long lastSeen = preferenceManager != null
+                        ? preferenceManager.getLastSeenTimestamp(v.getMacAddress())
+                        : 0L;
                 String timeDesc = UiUtils.formatRelativeTimeLastSeen(lastSeen);
                 line = String.format(Locale.getDefault(), "• %s: Offline (%s)", v.getName(), timeDesc);
             }
@@ -453,9 +439,8 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
         ConnectionStateRepository.getInstance().removeListener(this);
         serviceExecutor.shutdown();
 
-        BleManager manager = getBleManager();
-        if (manager != null) {
-            manager.setListener(null);
+        if (bleManager != null) {
+            bleManager.setListener(null);
         }
     }
 

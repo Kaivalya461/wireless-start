@@ -25,6 +25,7 @@ public enum BleCommand {
 
     public static final int STATUS_SUCCESS = 0x00;
     public static final int STATUS_FAILED = 0x81;
+    public static final int STATUS_AUTH_FAILED = 0x82;
 
     public static BleCommand resolve(String commandText) {
         if (commandText == null || commandText.isEmpty()) {

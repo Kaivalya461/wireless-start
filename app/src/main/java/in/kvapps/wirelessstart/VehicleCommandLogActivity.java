@@ -8,13 +8,13 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import dagger.hilt.android.AndroidEntryPoint;
 import in.kvapps.wirelessstart.adapter.CommandLogAdapter;
 import in.kvapps.wirelessstart.viewmodel.VehicleCommandLogViewModel;
-import in.kvapps.wirelessstart.viewmodel.VehicleCommandLogViewModelFactory;
 
+@AndroidEntryPoint
 public class VehicleCommandLogActivity extends AppCompatActivity {
     public static final String EXTRA_MAC_ADDRESS = "extra_mac_address";
-    private String macAddress;
     private VehicleCommandLogViewModel viewModel;
 
     @Override
@@ -22,7 +22,7 @@ public class VehicleCommandLogActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_vehicle_command_log);
 
-        macAddress = getIntent().getStringExtra(EXTRA_MAC_ADDRESS);
+        String macAddress = getIntent().getStringExtra(EXTRA_MAC_ADDRESS);
         if (macAddress == null || macAddress.isEmpty()) {
             finish();
             return;
@@ -42,9 +42,8 @@ public class VehicleCommandLogActivity extends AppCompatActivity {
         CommandLogAdapter adapter = new CommandLogAdapter();
         recyclerView.setAdapter(adapter);
 
-        // Setup ViewModel with Factory
-        VehicleCommandLogViewModelFactory factory = new VehicleCommandLogViewModelFactory(getApplication(), macAddress);
-        viewModel = new ViewModelProvider(this, factory).get(VehicleCommandLogViewModel.class);
+        // Setup ViewModel
+        viewModel = new ViewModelProvider(this).get(VehicleCommandLogViewModel.class);
 
         viewModel.getLogList().observe(this, adapter::setLogs);
 

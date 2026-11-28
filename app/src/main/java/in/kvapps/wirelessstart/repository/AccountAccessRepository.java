@@ -10,10 +10,15 @@ import androidx.annotation.Nullable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import javax.inject.Inject;
+import javax.inject.Singleton;
+
+import dagger.hilt.android.qualifiers.ApplicationContext;
 import in.kvapps.wirelessstart.dao.AccountAccessDao;
 import in.kvapps.wirelessstart.db.AppDatabase;
 import in.kvapps.wirelessstart.model.AccountAccessEntity;
 
+@Singleton
 public class AccountAccessRepository {
 
     @FunctionalInterface
@@ -27,22 +32,12 @@ public class AccountAccessRepository {
     private final ExecutorService executorService;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    public AccountAccessRepository(Context context) {
+    @Inject
+    public AccountAccessRepository(@ApplicationContext @NonNull Context context) {
         Context appContext = context.getApplicationContext();
         AppDatabase db = AppDatabase.getInstance(appContext);
         this.accountAccessDao = db.accountAccessDao();
         this.executorService = Executors.newSingleThreadExecutor();
-    }
-
-    public static AccountAccessRepository getInstance(Context context) {
-        if (instance == null) {
-            synchronized (AccountAccessRepository.class) {
-                if (instance == null) {
-                    instance = new AccountAccessRepository(context);
-                }
-            }
-        }
-        return instance;
     }
 
     // --- Private Synchronous / Background-thread calls ---

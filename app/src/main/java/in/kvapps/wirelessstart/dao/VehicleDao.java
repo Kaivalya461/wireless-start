@@ -1,5 +1,6 @@
 package in.kvapps.wirelessstart.dao;
 
+import androidx.annotation.NonNull;
 import androidx.lifecycle.LiveData;
 import androidx.room.Dao;
 import androidx.room.Insert;
@@ -72,4 +73,7 @@ public interface VehicleDao {
     @Transaction
     @Query("SELECT * FROM vehicles")
     List<VehicleWithSettings> getAllVehiclesWithSettings();
+
+    @Query("UPDATE vehicles SET initial_config_complete = :complete WHERE id = :vehicleId")
+    void setInitialConfigComplete(String vehicleId, boolean complete);
 }

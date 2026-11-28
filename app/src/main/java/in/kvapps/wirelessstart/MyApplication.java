@@ -5,67 +5,50 @@ import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.ProcessLifecycleOwner;
 
-import com.google.firebase.firestore.FirebaseFirestore;
-
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
+import javax.inject.Inject;
+
+import dagger.hilt.android.HiltAndroidApp;
+import in.kvapps.wirelessstart.ble.BackgroundVehicleEventManager;
 import in.kvapps.wirelessstart.ble.BleCommandManager;
 import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.ble.VehicleDistanceManager;
-import in.kvapps.wirelessstart.ble.BackgroundVehicleEventManager;
+import in.kvapps.wirelessstart.ble.security.BleAuthCoordinator;
+import in.kvapps.wirelessstart.ble.security.TrustedUserStore;
 import in.kvapps.wirelessstart.data.PreferenceManager;
-import in.kvapps.wirelessstart.repository.AccountAccessRepository;
+import in.kvapps.wirelessstart.domain.DeviceProtocolHandler;
 import in.kvapps.wirelessstart.repository.CommandLogsRepository;
-import in.kvapps.wirelessstart.repository.VehicleAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
 import in.kvapps.wirelessstart.util.VehicleCloudSync;
 
+@HiltAndroidApp
 public class MyApplication extends android.app.Application {
 
-    private BleManager bleManager;
-    private PreferenceManager preferenceManager;
-    private VehicleRepository vehicleRepository;
-    private WearSyncManager wearSyncManager;
-    private BackgroundVehicleEventManager backgroundVehicleEventManager;
-    private BleCommandManager bleCommandManager;
-    private CommandLogsRepository commandLogsRepository;
-    private AccountAccessRepository accountAccessRepository;
-    private VehicleAccessRepository vehicleAccessRepository;
-    private VehicleCloudSync vehicleCloudSync;
-    private FirebaseFirestore firestore;
+    @Inject BleManager bleManager;
+    @Inject PreferenceManager preferenceManager;
+    @Inject VehicleRepository vehicleRepository;
+    @Inject BackgroundVehicleEventManager backgroundVehicleEventManager;
+    @Inject TrustedUserStore trustedUserStore;
+    @Inject BleCommandManager bleCommandManager;
+    @Inject VehicleDistanceManager vehicleDistanceManager;
+    @Inject WearSyncManager wearSyncManager;
+    @Inject CommandLogsRepository commandLogsRepository;
+    @Inject VehicleCloudSync vehicleCloudSync;
+    @Inject BleAuthCoordinator bleAuthCoordinator;
+    @Inject DeviceProtocolHandler deviceProtocolHandler;
 
     @Override
     public void onCreate() {
         super.onCreate();
 
-        preferenceManager = new PreferenceManager(this);
+        preloadVehicleThresholdsAsync(vehicleDistanceManager, vehicleRepository);
 
-        // Initialize VehicleRepository once globally
-        vehicleRepository = new VehicleRepository(this);
+        observeForegroundLifecycle();
+    }
 
-        // Centralize BleManager initialization here once at application startup
-        bleManager = new BleManager(this, null);
-
-        // Initialize BackgroundVehicleEventManager as a single instance app-wide
-        backgroundVehicleEventManager = BackgroundVehicleEventManager.getInstance(this);
-
-        // Initialize BleCommandManager as a single instance app-wide
-        bleCommandManager = BleCommandManager.getInstance(this);
-
-        // Initialize WearSyncManager as a single instance app-wide
-        wearSyncManager = WearSyncManager.getInstance(this);
-
-        VehicleDistanceManager distanceManager = VehicleDistanceManager.getInstance(this);
-        preloadVehicleThresholdsAsync(distanceManager);
-
-        commandLogsRepository = CommandLogsRepository.getInstance(this);
-
-        accountAccessRepository = AccountAccessRepository.getInstance(this);
-        vehicleAccessRepository = VehicleAccessRepository.getInstance(this);
-        vehicleCloudSync = VehicleCloudSync.getInstance(this);
-        firestore = FirebaseFirestore.getInstance();
-
-        // Observe when the app comes to the foreground
+    private void observeForegroundLifecycle() {
         ProcessLifecycleOwner.get().getLifecycle().addObserver(new DefaultLifecycleObserver() {
             @Override
             public void onStart(@NonNull LifecycleOwner owner) {
@@ -78,47 +61,13 @@ public class MyApplication extends android.app.Application {
         });
     }
 
-    public BleManager getBleManager() {
-        return bleManager;
-    }
-
-    public PreferenceManager getPreferenceManager() {
-        return preferenceManager;
-    }
-
-    public VehicleRepository getVehicleRepository() {
-        return vehicleRepository;
-    }
-
-    public WearSyncManager getWearSyncManager() {
-        return wearSyncManager;
-    }
-
-    public BackgroundVehicleEventManager getBackgroundVehicleEventManager() {
-        return backgroundVehicleEventManager;
-    }
-    public BleCommandManager getBleCommandManager() {
-        return bleCommandManager;
-    }
-
-    public CommandLogsRepository getCommandLogsRepository() {
-        return commandLogsRepository;
-    }
-
-    public AccountAccessRepository getAccountAccessRepository() {
-        return accountAccessRepository;
-    }
-
-    public VehicleAccessRepository getVehicleAccessRepository() {
-        return vehicleAccessRepository;
-    }
-
     public VehicleCloudSync getVehicleCloudSync() {
         return vehicleCloudSync;
     }
 
-    private void preloadVehicleThresholdsAsync(VehicleDistanceManager distanceManager) {
-        if (vehicleRepository == null || distanceManager == null) {
+    private void preloadVehicleThresholdsAsync(VehicleDistanceManager distanceManager,
+                                               VehicleRepository vehicleRepository) {
+        if (distanceManager == null) {
             return;
         }
 

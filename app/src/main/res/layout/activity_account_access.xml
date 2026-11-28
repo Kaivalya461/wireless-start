@@ -60,17 +60,17 @@
             tools:visibility="visible" />
     </LinearLayout>
 
-    <!-- State 1: No Root/Owner User Present -> Pinned to Bottom of Screen -->
+    <!-- State 1: No Root/Owner User Present -> Above Offline Banner -->
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/layout_sign_up_state"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="6dp"
+        android:layout_marginBottom="10dp"
         android:visibility="gone"
         app:cardBackgroundColor="@color/dark_card"
         app:cardCornerRadius="18dp"
         app:cardElevation="0dp"
-        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/bar_no_internet"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:strokeColor="@color/dark_stroke"
@@ -125,7 +125,8 @@
         android:layout_height="0dp"
         android:layout_marginTop="8dp"
         android:visibility="visible"
-        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constrainedHeight="true"
+        app:layout_constraintBottom_toTopOf="@id/bar_no_internet"
         app:layout_constraintTop_toBottomOf="@id/panel_top_bar">
 
         <!-- Top Card: Owner User Details -->
@@ -215,20 +216,45 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Section Header for Scrollable Vehicle Access List -->
-        <TextView
-            android:id="@+id/lbl_vehicles_section"
+        <!-- Section Header + Restore Button for Vehicle Access List -->
+        <LinearLayout
+            android:id="@+id/panel_vehicles_header"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="34dp"
+            android:layout_marginTop="28dp"
             android:layout_marginBottom="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
             android:paddingHorizontal="15dp"
             android:paddingBottom="5dp"
-            android:text="VEHICLES &amp; ACCESS STATUS"
-            android:textColor="@color/text_primary"
-            android:textSize="16sp"
-            android:textStyle="bold"
-            app:layout_constraintTop_toBottomOf="@id/card_owner_details" />
+            app:layout_constraintTop_toBottomOf="@id/card_owner_details">
+
+            <TextView
+                android:id="@+id/lbl_vehicles_section"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="VEHICLES &amp; ACCESS STATUS"
+                android:textColor="@color/text_primary"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_restore_vehicles"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="Restore"
+                android:textColor="@color/accent_blue"
+                android:textSize="12sp"
+                app:cornerRadius="10dp"
+                app:strokeColor="@color/dark_stroke"
+                app:strokeWidth="1dp" />
+        </LinearLayout>
 
         <!-- Scrollable List of Vehicles + Final Semi-Translucent "+ Add New Vehicle" Row -->
         <androidx.recyclerview.widget.RecyclerView
@@ -238,9 +264,57 @@
             android:clipToPadding="false"
             android:paddingBottom="12dp"
             app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/lbl_vehicles_section"
+            app:layout_constraintTop_toBottomOf="@id/panel_vehicles_header"
+            app:layout_constraintVertical_bias="1.0"
+            tools:layout_editor_absoluteX="-68dp"
             tools:listitem="@layout/item_vehicle_access" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
+
+    <!-- Bottom Offline Banner (Shown when Internet is unavailable) -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/bar_no_internet"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="4dp"
+        android:visibility="gone"
+        app:cardBackgroundColor="@color/dark_card"
+        app:cardCornerRadius="12dp"
+        app:cardElevation="0dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:strokeColor="@color/danger_stroke"
+        app:strokeWidth="1dp"
+        tools:visibility="visible">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="10dp">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_wifi_off"
+                app:tint="@color/danger_red" />
+
+            <TextView
+                android:id="@+id/txt_no_internet"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:fontFamily="sans-serif-medium"
+                android:text="No internet connection. Cloud Sync is unavailable."
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
 
 </androidx.constraintlayout.widget.ConstraintLayout>

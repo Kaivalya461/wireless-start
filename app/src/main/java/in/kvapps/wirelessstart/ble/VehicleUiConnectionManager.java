@@ -109,6 +109,9 @@ public class VehicleUiConnectionManager implements ConnectionStateRepository.OnC
 
             switch (vehicleEventType) {
                 case CONNECTION_SUCCESS:
+                    // Do Nothing
+                    break;
+                case READY_FOR_CONTROL:
                     if (listener != null) {
                         listener.onServicesReady(vehicle);
                     }

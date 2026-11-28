@@ -80,28 +80,6 @@ public class ConfigScanHelper {
         }
     }
 
-    public void checkPermissionsAndOpenSheet() {
-        ArrayList<String> permissionsNeeded = new ArrayList<>();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (activity.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
-                permissionsNeeded.add(Manifest.permission.BLUETOOTH_SCAN);
-            }
-            if (activity.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-                permissionsNeeded.add(Manifest.permission.BLUETOOTH_CONNECT);
-            }
-        } else {
-            if (activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                permissionsNeeded.add(Manifest.permission.ACCESS_FINE_LOCATION);
-            }
-        }
-
-        if (!permissionsNeeded.isEmpty()) {
-            activity.requestPermissions(permissionsNeeded.toArray(new String[0]), REQUEST_CODE_PERMISSIONS);
-            return;
-        }
-        openScanSheet();
-    }
-
     public void openScanSheet() {
         if (bluetoothLeScanner == null) {
             Toast.makeText(activity, "BLE Scanning not supported on this device", Toast.LENGTH_SHORT).show();
@@ -243,5 +221,23 @@ public class ConfigScanHelper {
         if (activeSheet != null && activeSheet.isAdded()) {
             activeSheet.setScanning(false);
         }
+    }
+
+    @NonNull
+    public String[] getRequiredPermissions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return new String[]{
+                    Manifest.permission.BLUETOOTH_SCAN,
+                    Manifest.permission.BLUETOOTH_CONNECT
+            };
+        } else {
+            return new String[]{
+                    Manifest.permission.ACCESS_FINE_LOCATION
+            };
+        }
+    }
+
+    public void onPermissionsGranted() {
+        openScanSheet();
     }
 }

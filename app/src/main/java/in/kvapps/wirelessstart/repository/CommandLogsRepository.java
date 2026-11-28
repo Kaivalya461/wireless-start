@@ -12,11 +12,16 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import javax.inject.Inject;
+import javax.inject.Singleton;
+
+import dagger.hilt.android.qualifiers.ApplicationContext;
 import in.kvapps.wirelessstart.dao.CommandLogDao;
 import in.kvapps.wirelessstart.db.AppDatabase;
 import in.kvapps.wirelessstart.model.CommandLogEntity;
 import in.kvapps.wirelessstart.shared.Constants;
 
+@Singleton
 public class CommandLogsRepository {
 
     @FunctionalInterface
@@ -24,28 +29,17 @@ public class CommandLogsRepository {
         void onResult(@Nullable T result);
     }
 
-    private static volatile CommandLogsRepository instance;
     private static final long THIRTY_DAYS_IN_MILLIS = 30L * 24L * 60L * 60L * 1000L;
 
     private final CommandLogDao commandLogDao;
     private final ExecutorService dbExecutor;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    private CommandLogsRepository(Context context) {
-        AppDatabase db = AppDatabase.getInstance(context.getApplicationContext());
+    @Inject
+    public CommandLogsRepository(@ApplicationContext Context context) {
+        AppDatabase db = AppDatabase.getInstance(context);
         this.commandLogDao = db.commandLogDao();
         this.dbExecutor = Executors.newSingleThreadExecutor();
-    }
-
-    public static CommandLogsRepository getInstance(Context context) {
-        if (instance == null) {
-            synchronized (CommandLogsRepository.class) {
-                if (instance == null) {
-                    instance = new CommandLogsRepository(context.getApplicationContext());
-                }
-            }
-        }
-        return instance;
     }
 
     public void insertLog(String macAddress, String command, String result, long timestamp, long timeTaken) {

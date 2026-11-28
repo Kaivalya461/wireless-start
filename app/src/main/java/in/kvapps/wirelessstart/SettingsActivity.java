@@ -11,6 +11,9 @@ import androidx.appcompat.widget.SwitchCompat;
 
 import java.util.List;
 
+import javax.inject.Inject;
+
+import dagger.hilt.android.AndroidEntryPoint;
 import in.kvapps.wirelessstart.ble.BleDeviceSession;
 import in.kvapps.wirelessstart.ble.BleForegroundService;
 import in.kvapps.wirelessstart.ble.BleManager;
@@ -18,11 +21,18 @@ import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
 
+@AndroidEntryPoint
 public class SettingsActivity extends AppCompatActivity {
 
-    private PreferenceManager preferenceManager;
-    private BleManager bleManager;
-    private VehicleRepository vehicleRepository;
+    @Inject
+    PreferenceManager preferenceManager;
+
+    @Inject
+    BleManager bleManager;
+
+    @Inject
+    VehicleRepository vehicleRepository;
+
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private SwitchCompat switchAutoConnect;
     private SwitchCompat switchFailSafe;
@@ -45,7 +55,6 @@ public class SettingsActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_settings);
 
-        initDependencies();
         initUiViews();
         loadStoredPreferences();
         setupListeners();
@@ -55,13 +64,6 @@ public class SettingsActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
         mainHandler.removeCallbacksAndMessages(null);
-    }
-
-    private void initDependencies() {
-        MyApplication app = (MyApplication) getApplication();
-        preferenceManager = app.getPreferenceManager();
-        bleManager = app.getBleManager();
-        vehicleRepository = app.getVehicleRepository();
     }
 
     private void initUiViews() {

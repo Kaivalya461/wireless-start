@@ -2,6 +2,7 @@ package in.kvapps.wirelessstart.enums;
 
 public enum VehicleEventType {
     CONNECTION_SUCCESS,
+    CONNECTION_SUCCESS_NO_AUTH,
     READY_FOR_CONTROL,
     LINK_LOSS_DISCONNECT,
     ENTERED_NEARBY,

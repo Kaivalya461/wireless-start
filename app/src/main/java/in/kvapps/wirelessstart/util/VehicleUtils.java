@@ -91,6 +91,7 @@ public class VehicleUtils {
         return Optional.ofNullable(switch (connectionState) {
             case CONNECTED -> VehicleEventType.CONNECTION_SUCCESS;
             case DISCONNECTED -> VehicleEventType.LINK_LOSS_DISCONNECT;
+            case CONNECTED_NO_AUTH -> VehicleEventType.CONNECTION_SUCCESS_NO_AUTH;
             default -> null;
         });
     }

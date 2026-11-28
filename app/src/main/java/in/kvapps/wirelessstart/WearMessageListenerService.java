@@ -19,6 +19,9 @@ import com.google.android.gms.wearable.WearableListenerService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import javax.inject.Inject;
+
+import dagger.hilt.android.AndroidEntryPoint;
 import in.kvapps.wirelessstart.ble.BleCommandManager;
 import in.kvapps.wirelessstart.ble.BleDeviceSession;
 import in.kvapps.wirelessstart.ble.BleForegroundService;
@@ -36,13 +39,16 @@ import in.kvapps.wirelessstart.util.FeedbackUtils;
 import in.kvapps.wirelessstart.util.VehicleUtils;
 
 // Listener to consume messages and data items sent by the Wear app
+@AndroidEntryPoint
 public class WearMessageListenerService extends WearableListenerService {
     private static final String TAG = Constants.WEAR_DATA_LAYER_TAG;
     private static final long SCHEDULE_CONFIRM_DELAY_MS = 500L;
 
-    private BleManager bleManager;
-    private VehicleRepository vehicleRepository;
-    private PreferenceManager preferenceManager;
+    @Inject BleManager bleManager;
+    @Inject VehicleRepository vehicleRepository;
+    @Inject PreferenceManager preferenceManager;
+    @Inject BleCommandManager bleCommandManager;
+    @Inject CommandLogsRepository commandLogsRepository;
 
     private final ExecutorService wearExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -50,10 +56,6 @@ public class WearMessageListenerService extends WearableListenerService {
     @Override
     public void onCreate() {
         super.onCreate();
-        MyApplication app = (MyApplication) getApplication();
-        preferenceManager = app.getPreferenceManager();
-        bleManager = app.getBleManager();
-        vehicleRepository = app.getVehicleRepository();
     }
 
     @Override
@@ -128,7 +130,7 @@ public class WearMessageListenerService extends WearableListenerService {
     private CommandActionType resolveFlipFlopActionSync(@NonNull Vehicle vehicle, @NonNull String mac) {
         VehicleSettings settings = vehicleRepository.getSettingsForVehicle(vehicle.getId());
         String primaryActionText = VehicleUtils.getVehicleActionText(settings, true);
-        CommandLogEntity lastLog = CommandLogsRepository.getInstance(this).getLatestSuccessfulLog(mac);
+        CommandLogEntity lastLog = commandLogsRepository.getLatestSuccessfulLog(mac);
 
         boolean lastWasPrimary = primaryActionText != null
                 && lastLog != null
@@ -139,7 +141,7 @@ public class WearMessageListenerService extends WearableListenerService {
     }
 
     private void dispatchWatchCommand(@NonNull String mac, @NonNull CommandActionType action) {
-        BleCommandManager.getInstance(this).sendCommand(
+        bleCommandManager.sendCommand(
                 mac,
                 action,
                 resultPayload -> FeedbackUtils.sendCmdResultAckToWatch(this, resultPayload.getResult()),

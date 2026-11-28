@@ -12,6 +12,10 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
+import javax.inject.Inject;
+import javax.inject.Singleton;
+
+import dagger.hilt.android.qualifiers.ApplicationContext;
 import in.kvapps.wirelessstart.ble.VehicleEventRepository;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.dto.VehicleEventData;
@@ -23,30 +27,24 @@ import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
 import in.kvapps.wirelessstart.util.FeedbackUtils;
 import in.kvapps.wirelessstart.util.WearSyncUtils;
 
+@Singleton
 public class WearSyncManager implements VehicleEventRepository.VehicleEventListener {
     private static final String TAG = "WearSyncManager";
     private static final SimpleDateFormat LOG_TIME_FORMAT =
             new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US);
 
-    private static WearSyncManager instance;
     private final Context context;
     private final VehicleRepository vehicleRepository;
     private final PreferenceManager preferenceManager;
 
-    private WearSyncManager(Context context) {
-        this.context = context.getApplicationContext();
-        MyApplication app = (MyApplication) context.getApplicationContext();
-        this.vehicleRepository = app.getVehicleRepository();
-        this.preferenceManager = app.getPreferenceManager();
+    @Inject
+    public WearSyncManager(@ApplicationContext Context context,
+                           VehicleRepository vehicleRepository,
+                           PreferenceManager preferenceManager) {
+        this.context = context;
+        this.vehicleRepository = vehicleRepository;
+        this.preferenceManager = preferenceManager;
         VehicleEventRepository.getInstance().addListener(this);
-    }
-
-    // Thread-safe singleton getter
-    public static synchronized WearSyncManager getInstance(Context context) {
-        if (instance == null) {
-            instance = new WearSyncManager(context);
-        }
-        return instance;
     }
 
     @Override

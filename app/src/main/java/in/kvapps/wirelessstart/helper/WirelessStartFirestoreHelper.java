@@ -1,46 +1,42 @@
 package in.kvapps.wirelessstart.helper;
 
+import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
 
+import com.google.android.gms.tasks.Task;
+import com.google.android.gms.tasks.Tasks;
+import com.google.firebase.auth.AuthResult;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
 
-import org.json.JSONObject;
-
-import java.io.BufferedReader;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
+import javax.inject.Inject;
+import javax.inject.Singleton;
+
+import in.kvapps.wirelessstart.MyApplication;
 import in.kvapps.wirelessstart.enums.AccessStatus;
 import in.kvapps.wirelessstart.model.OwnerProfile;
-import in.kvapps.wirelessstart.model.VehicleAccessItem;
+import in.kvapps.wirelessstart.network.OtpAuthClient;
 
+@Singleton
 public class WirelessStartFirestoreHelper {
 
     public static final String COLLECTION_USERS = "wirelessStartUsers";
-    public static final String SEND_OTP_URL = "https://sendotp-k5dqedb3pq-uc.a.run.app";
-    public static final String VERIFY_OTP_URL = "https://verifyotp-k5dqedb3pq-uc.a.run.app";
-
-    private static final int CONNECT_TIMEOUT_MS = 10000;
-    private static final int READ_TIMEOUT_MS = 10000;
+    private static final String TAG = "WirelessStartFirestoreHelper";
+    private static volatile WirelessStartFirestoreHelper instance;
 
     private final FirebaseFirestore firestore;
-    private final ExecutorService networkExecutor = Executors.newCachedThreadPool();
+    private final FirebaseAuth firebaseAuth;
+    private final OtpAuthClient otpAuthClient;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     public interface SendOtpCallback {
@@ -49,21 +45,17 @@ public class WirelessStartFirestoreHelper {
     }
 
     public interface VerifyOtpCallback {
-        void onVerified(@NonNull OwnerProfile ownerProfile, @NonNull List<VehicleAccessItem> vehicles);
+        void onVerified(@NonNull OwnerProfile ownerProfile);
         void onError(@NonNull String message);
     }
 
-    public interface LoadUserCallback {
-        void onLoaded(@NonNull OwnerProfile ownerProfile, @NonNull List<VehicleAccessItem> vehicles);
-        void onError(@NonNull String message);
-    }
-
-    public WirelessStartFirestoreHelper() {
-        this.firestore = FirebaseFirestore.getInstance();
-    }
-
-    public WirelessStartFirestoreHelper(@NonNull FirebaseFirestore firestore) {
+    @Inject
+    public WirelessStartFirestoreHelper(@NonNull FirebaseFirestore firestore,
+                                         @NonNull FirebaseAuth firebaseAuth,
+                                         @NonNull OtpAuthClient otpAuthClient) {
         this.firestore = firestore;
+        this.firebaseAuth = firebaseAuth;
+        this.otpAuthClient = otpAuthClient;
     }
 
     public static String normalizeEmail(@NonNull String email) {
@@ -72,33 +64,9 @@ public class WirelessStartFirestoreHelper {
 
     public void sendSixDigitOtp(@NonNull String rawEmail, @NonNull SendOtpCallback callback) {
         String email = normalizeEmail(rawEmail);
-
-        networkExecutor.execute(() -> {
-            try {
-                JSONObject payload = new JSONObject();
-                payload.put("email", email);
-                payload.put("app", "wireless-start");
-
-                HttpResponse response = postJson(SEND_OTP_URL, payload);
-                JSONObject json = parseJsonSafely(response.body);
-
-                boolean ok = isSuccessResponse(response.code, json);
-                String message = json != null ? json.optString("message", "") : "";
-
-                mainHandler.post(() -> {
-                    if (ok) {
-                        callback.onSuccess();
-                    } else {
-                        callback.onError(!message.isEmpty()
-                                ? message
-                                : "Failed to send OTP (HTTP " + response.code + ")");
-                    }
-                });
-            } catch (Exception e) {
-                mainHandler.post(() ->
-                        callback.onError("Network error sending code: " + safeErrorMessage(e)));
-            }
-        });
+        otpAuthClient.sendOtpTask(email)
+                .addOnSuccessListener(unused -> mainHandler.post(callback::onSuccess))
+                .addOnFailureListener(e -> mainHandler.post(() -> callback.onError(safeErrorMessage(e))));
     }
 
     public void verifyOtpAndLoadUser(@NonNull String rawEmail,
@@ -107,140 +75,79 @@ public class WirelessStartFirestoreHelper {
         String email = normalizeEmail(rawEmail);
         String otpCode = rawOtpCode.trim();
 
-        networkExecutor.execute(() -> {
-            try {
-                JSONObject payload = new JSONObject();
-                payload.put("email", email);
-                payload.put("otp", otpCode);
-                payload.put("code", otpCode); // sent alongside "otp" in case your function checks either key
-
-                HttpResponse response = postJson(VERIFY_OTP_URL, payload);
-                JSONObject json = parseJsonSafely(response.body);
-
-                boolean verified = isSuccessResponse(response.code, json);
-                String message = json != null ? json.optString("message", "") : "";
-
-                if (!verified) {
-                    String errMsg = !message.isEmpty()
-                            ? message
-                            : "Invalid or expired verification code.";
-                    mainHandler.post(() -> callback.onError(errMsg));
-                    return;
-                }
-
-                // OTP verified by Cloud Function -> load or create Wireless Start profile in Firestore
-                mainHandler.post(() -> loadOrCreateUserProfile(email, new LoadUserCallback() {
-                    @Override
-                    public void onLoaded(@NonNull OwnerProfile ownerProfile,
-                                         @NonNull List<VehicleAccessItem> vehicles) {
-                        callback.onVerified(ownerProfile, vehicles);
-                    }
-
-                    @Override
-                    public void onError(@NonNull String errorMessage) {
-                        callback.onError(errorMessage);
-                    }
-                }));
-            } catch (Exception e) {
-                mainHandler.post(() ->
-                        callback.onError("Network error verifying code: " + safeErrorMessage(e)));
-            }
-        });
+        otpAuthClient.verifyOtpTask(email, otpCode)
+                .onSuccessTask(result -> signInTask(result))
+                .onSuccessTask(authResult -> loadOrCreateProfileTask(authResult, email))
+                .addOnSuccessListener(profile -> mainHandler.post(() -> callback.onVerified(profile)))
+                .addOnFailureListener(e -> {
+                    Log.w(TAG, "verifyOtpAndLoadUser failed", e);
+                    mainHandler.post(() -> callback.onError(safeErrorMessage(e)));
+                });
     }
 
-    public void loadOrCreateUserProfile(@NonNull String rawEmail, @NonNull LoadUserCallback callback) {
-        String email = normalizeEmail(rawEmail);
+    private Task<AuthResult> signInTask(@NonNull OtpAuthClient.VerifyOtpResult result) {
+        if (!result.verified() || result.customToken().isEmpty()) {
+            String errMsg = !result.message().isEmpty()
+                    ? result.message()
+                    : (result.verified()
+                       ? "Authentication token missing from server response."
+                       : "Invalid or expired verification code.");
+            return Tasks.forException(new IllegalStateException(errMsg));
+        }
+        return firebaseAuth.signInWithCustomToken(result.customToken());
+    }
+
+    private Task<OwnerProfile> loadOrCreateProfileTask(@NonNull AuthResult authResult,
+                                                       @NonNull String email) {
+        FirebaseUser user = authResult.getUser() != null
+                ? authResult.getUser()
+                : firebaseAuth.getCurrentUser();
+        if (user == null) {
+            return Tasks.forException(new IllegalStateException("Signed in, but Firebase user session is null."));
+        }
+
+        String uid = user.getUid();
         String fallbackName = deriveNameFromEmail(email);
-        Log.i("WirelessStartFirestoreHelper", "normalizeEmail -> " + email);
+        Log.i(TAG, "loadOrCreateProfileTask -> uid=" + uid + ", email=" + email);
 
-        firestore.collection(COLLECTION_USERS)
-                .document(email)
+        return firestore.collection(COLLECTION_USERS)
+                .document(uid)
                 .get()
-                .addOnSuccessListener(doc -> {
-                    if (doc.exists()) {
-                        String displayName = doc.getString("displayName");
-                        if (displayName == null || displayName.trim().isEmpty()) {
-                            displayName = fallbackName;
-                        }
-                        OwnerProfile profile = new OwnerProfile(displayName, email);
-                        List<VehicleAccessItem> vehicles = parseVehicles(doc); // TODO: Vehicles are not stored in wirelessStartUsers collection
-                        callback.onLoaded(profile, vehicles);
-                    } else {
-                        Map<String, Object> newUser = new HashMap<>();
-                        newUser.put("email", email);
-                        newUser.put("displayName", fallbackName);
-                        newUser.put("role", AccessStatus.OWNER.name());
-                        newUser.put("status", "ACTIVE");
-                        newUser.put("createdAt", System.currentTimeMillis());
+                .onSuccessTask(doc -> resolveProfileFromSnapshot(doc, uid, email, fallbackName));
+    }
 
-                        firestore.collection(COLLECTION_USERS)
-                                .document(email)
-                                .set(newUser)
-                                .addOnSuccessListener(unused ->
-                                        callback.onLoaded(new OwnerProfile(fallbackName, email), new ArrayList<>()))
-                                .addOnFailureListener(e ->
-                                        callback.onError("Failed to create profile: " + safeErrorMessage(e)));
-                    }
-                })
-                .addOnFailureListener(e ->
-                        callback.onError("Failed to load account: " + safeErrorMessage(e)));
+    private Task<OwnerProfile> resolveProfileFromSnapshot(@NonNull DocumentSnapshot doc,
+                                                          @NonNull String uid,
+                                                          @NonNull String email,
+                                                          @NonNull String fallbackName) {
+        if (doc.exists()) {
+            String displayName = doc.getString("displayName");
+            if (displayName == null || displayName.trim().isEmpty()) {
+                displayName = fallbackName;
+            }
+            return Tasks.forResult(new OwnerProfile(displayName, email));
+        }
+
+        Map<String, Object> newUser = new HashMap<>();
+        newUser.put("uid", uid);
+        newUser.put("email", email);
+        newUser.put("displayName", fallbackName);
+        newUser.put("role", AccessStatus.OWNER.name());
+        newUser.put("status", "ACTIVE");
+        newUser.put("createdAt", System.currentTimeMillis());
+
+        return firestore.collection(COLLECTION_USERS)
+                .document(uid)
+                .set(newUser)
+                .onSuccessTask(unused -> Tasks.forResult(new OwnerProfile(fallbackName, email)));
+    }
+
+    public void signOut() {
+        firebaseAuth.signOut();
     }
 
     public void shutdown() {
-        networkExecutor.shutdownNow();
-    }
-
-    private HttpResponse postJson(@NonNull String urlStr, @NonNull JSONObject payload) throws Exception {
-        URL url = new URL(urlStr);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestMethod("POST");
-        conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
-        conn.setReadTimeout(READ_TIMEOUT_MS);
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-        conn.setRequestProperty("Accept", "application/json");
-
-        byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(bytes);
-            os.flush();
-        }
-
-        int statusCode = conn.getResponseCode();
-        InputStream stream = statusCode >= 400 ? conn.getErrorStream() : conn.getInputStream();
-        String responseBody = readStream(stream);
-        conn.disconnect();
-        return new HttpResponse(statusCode, responseBody);
-    }
-
-    private String readStream(InputStream stream) throws Exception {
-        if (stream == null) return "";
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                sb.append(line);
-            }
-        }
-        return sb.toString();
-    }
-
-    private JSONObject parseJsonSafely(String raw) {
-        if (raw == null || raw.trim().isEmpty()) return null;
-        try {
-            return new JSONObject(raw);
-        } catch (Exception ignored) {
-            return null;
-        }
-    }
-
-    private boolean isSuccessResponse(int httpCode, JSONObject json) {
-        if (httpCode < 200 || httpCode >= 300) return false;
-        if (json == null) return true;
-        if (json.has("success")) return json.optBoolean("success", false);
-        if (json.has("valid")) return json.optBoolean("valid", false);
-        if (json.has("verified")) return json.optBoolean("verified", false);
-        return true;
+        otpAuthClient.shutdown();
     }
 
     private String deriveNameFromEmail(@NonNull String email) {
@@ -250,56 +157,7 @@ public class WirelessStartFirestoreHelper {
         return Character.toUpperCase(prefix.charAt(0)) + prefix.substring(1);
     }
 
-    @SuppressWarnings("unchecked")
-    private List<VehicleAccessItem> parseVehicles(@NonNull DocumentSnapshot doc) {
-        List<VehicleAccessItem> items = new ArrayList<>();
-        Object rawVehicles = doc.get("vehicles");
-        if (!(rawVehicles instanceof List<?>)) return items;
-
-        for (Object entry : (List<?>) rawVehicles) {
-            if (!(entry instanceof Map<?, ?>)) continue;
-            Map<String, Object> map = (Map<String, Object>) entry;
-            String vehicleId = asString(map.get("vehicleId"));
-            String vehicleName = asString(map.get("vehicleName"));
-            String subtitle = asString(map.get("subtitle"));
-            String rawStatus = asString(map.get("status"));
-
-            if (vehicleId.isEmpty() && vehicleName.isEmpty()) continue;
-
-            items.add(new VehicleAccessItem(
-                    vehicleId,
-                    vehicleName.isEmpty() ? vehicleId : vehicleName,
-                    subtitle,
-                    parseStatus(rawStatus)
-            ));
-        }
-        return items;
-    }
-
-    private AccessStatus parseStatus(@NonNull String rawStatus) {
-        if (rawStatus.isEmpty()) return AccessStatus.OWNER;
-        try {
-            return AccessStatus.valueOf(rawStatus.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ignored) {
-            return AccessStatus.REVOKED;
-        }
-    }
-
-    private String asString(Object value) {
-        return value != null ? String.valueOf(value).trim() : "";
-    }
-
-    private String safeErrorMessage(@NonNull Exception e) {
+    private String safeErrorMessage(@NonNull Throwable e) {
         return e.getMessage() != null ? e.getMessage() : "Unknown error";
-    }
-
-    private static class HttpResponse {
-        final int code;
-        final String body;
-
-        HttpResponse(int code, String body) {
-            this.code = code;
-            this.body = body;
-        }
     }
 }

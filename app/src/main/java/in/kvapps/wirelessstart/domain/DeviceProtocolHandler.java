@@ -5,17 +5,32 @@ import static in.kvapps.wirelessstart.enums.VehicleEventType.POWER_RELAY_STATE_E
 import android.content.Context;
 import android.util.Log;
 
-import java.time.format.DateTimeFormatter;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
+import java.time.format.DateTimeFormatter;
+import java.util.function.Function;
+
+import javax.inject.Inject;
+import javax.inject.Singleton;
+
+import dagger.hilt.android.qualifiers.ApplicationContext;
+import in.kvapps.wirelessstart.ble.BleDeviceSession;
 import in.kvapps.wirelessstart.ble.VehicleEventRepository;
+import in.kvapps.wirelessstart.ble.security.BleAuthCoordinator;
+import in.kvapps.wirelessstart.ble.security.OwnerClaimManager;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.dto.VehicleEventData;
 import in.kvapps.wirelessstart.util.WearSyncUtils;
 
+@Singleton
 public class DeviceProtocolHandler {
     private static final String TAG = "ProtocolHandler";
     private final Context context;
     private final PreferenceManager preferenceManager;
+    private final OwnerClaimManager ownerClaimManager;
+
+    @Nullable
     private ProtocolListener listener;
 
     public interface ProtocolListener {
@@ -27,13 +42,16 @@ public class DeviceProtocolHandler {
         void onPowerStateReceived(String macAddress, boolean isPoweredOn);
     }
 
-    public DeviceProtocolHandler(Context context, ProtocolListener listener) {
+    @Inject
+    public DeviceProtocolHandler(@ApplicationContext Context context,
+                                 PreferenceManager preferenceManager,
+                                 OwnerClaimManager ownerClaimManager) {
         this.context = context.getApplicationContext();
-        this.preferenceManager = new PreferenceManager(this.context);
-        this.listener = listener;
+        this.preferenceManager = preferenceManager;
+        this.ownerClaimManager = ownerClaimManager;
     }
 
-    public void setListener(ProtocolListener listener) {
+    public void setListener(@NonNull ProtocolListener listener) {
         this.listener = listener;
     }
 
@@ -130,6 +148,10 @@ public class DeviceProtocolHandler {
                 if (listener != null) listener.onProtocolLog("Failed to parse schedule epoch from nRF52 [" + macAddress + "].");
             }
             return;
+        }
+
+        if (ownerClaimManager.hasPendingClaim(macAddress)) {
+            ownerClaimManager.handleNotification(macAddress, data);
         }
 
         // 3. Handle Binary Telemetry Payload (Voltage: High Byte + Low Byte)

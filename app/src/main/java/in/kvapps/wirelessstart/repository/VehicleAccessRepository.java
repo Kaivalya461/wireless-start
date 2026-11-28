@@ -13,6 +13,10 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import javax.inject.Inject;
+import javax.inject.Singleton;
+
+import dagger.hilt.android.qualifiers.ApplicationContext;
 import in.kvapps.wirelessstart.dao.VehicleAccessDao;
 import in.kvapps.wirelessstart.dao.VehicleDao;
 import in.kvapps.wirelessstart.db.AppDatabase;
@@ -21,6 +25,7 @@ import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleAccessEntity;
 import in.kvapps.wirelessstart.model.VehicleAccessItem;
 
+@Singleton
 public class VehicleAccessRepository {
     private static final String TAG = "VehicleAccessRepository";
 
@@ -36,23 +41,13 @@ public class VehicleAccessRepository {
     private final ExecutorService executorService;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    public VehicleAccessRepository(@NonNull Context context) {
+    @Inject
+    public VehicleAccessRepository(@ApplicationContext @NonNull Context context) {
         Context appContext = context.getApplicationContext();
         AppDatabase db = AppDatabase.getInstance(appContext);
         this.vehicleAccessDao = db.vehicleAccessDao();
         this.vehicleDao = db.vehicleDao();
         this.executorService = Executors.newSingleThreadExecutor();
-    }
-
-    public static VehicleAccessRepository getInstance(@NonNull Context context) {
-        if (instance == null) {
-            synchronized (VehicleAccessRepository.class) {
-                if (instance == null) {
-                    instance = new VehicleAccessRepository(context);
-                }
-            }
-        }
-        return instance;
     }
 
     // --- UI Mapping Helpers for AccountAccessActivity ---

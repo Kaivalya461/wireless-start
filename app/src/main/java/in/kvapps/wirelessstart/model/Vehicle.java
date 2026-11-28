@@ -18,6 +18,16 @@ public class Vehicle {
     @ColumnInfo(name = "is_default", defaultValue = "0")
     private boolean isDefault;
 
+    @ColumnInfo(name = "is_active", defaultValue = "0")
+    private boolean isActive;
+
+    @ColumnInfo(name = "pending_initial_config", defaultValue = "0")
+    @Deprecated()
+    private boolean pendingInitialConfig;
+
+    @ColumnInfo(name = "initial_config_complete", defaultValue = "0")
+    private boolean initialConfigComplete = false;
+
     // Transient runtime UI states (ignored by Room database)
     @Ignore
     private boolean isConnected;
@@ -67,6 +77,21 @@ public class Vehicle {
 
     public boolean isPoweredOn() { return isPoweredOn; }
     public void setPoweredOn(boolean poweredOn) { isPoweredOn = poweredOn; }
+
+    public boolean isActive() { return isActive; }
+    public void setActive(boolean active) { isActive = active; }
+
+    @Deprecated()
+    public boolean isPendingInitialConfig() { return pendingInitialConfig; }
+    @Deprecated()
+    public void setPendingInitialConfig(boolean pendingInitialConfig) {
+        this.pendingInitialConfig = pendingInitialConfig;
+    }
+
+    public boolean isInitialConfigComplete() { return initialConfigComplete; }
+    public void setInitialConfigComplete(boolean initialConfigComplete) {
+        this.initialConfigComplete = initialConfigComplete;
+    }
 
     @Override
     public boolean equals(Object o) {

@@ -70,15 +70,26 @@ public class WearMessageListenerService extends WearableListenerService {
         String path = messageEvent.getPath();
         Log.d(TAG, "Received watch route path: " + path);
 
+        String vehicleId = parseVehicleId(messageEvent.getData());
+
         if (Constants.START_PATH.equals(path)) {
-            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] Explicit START path received.");
-            handleControlPath(CommandActionType.PRIMARY, false);
+            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] Explicit START path received. vehicleId=" + vehicleId);
+            handleControlPath(CommandActionType.PRIMARY, vehicleId, false);
         } else if (Constants.STOP_PATH.equals(path)) {
-            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] Explicit STOP path received.");
-            handleControlPath(CommandActionType.SECONDARY, false);
+            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] Explicit STOP path received. vehicleId=" + vehicleId);
+            handleControlPath(CommandActionType.SECONDARY, vehicleId, false);
         } else if (Constants.FLIP_FLOP_PATH.equals(path)) {
-            handleControlPath(null, true);
+            handleControlPath(null, vehicleId, true);
         }
+    }
+
+    @Nullable
+    private String parseVehicleId(@Nullable byte[] data) {
+        if (data == null || data.length == 0) {
+            return null;
+        }
+        String parsed = new String(data, java.nio.charset.StandardCharsets.UTF_8).trim();
+        return parsed.isEmpty() ? null : parsed;
     }
 
     @Override
@@ -105,9 +116,9 @@ public class WearMessageListenerService extends WearableListenerService {
 
     // --- Watch Command Execution ---
 
-    private void handleControlPath(@Nullable CommandActionType explicitAction, boolean isFlipFlop) {
+    private void handleControlPath(@Nullable CommandActionType explicitAction, @Nullable String vehicleId, boolean isFlipFlop) {
         wearExecutor.execute(() -> {
-            Vehicle selectedVehicle = loadSelectedVehicleSync();
+            Vehicle selectedVehicle = loadSelectedVehicleSync(vehicleId);
             if (selectedVehicle == null) {
                 AppLogger.logToDatabaseAndLogcat(this, TAG, "[BLE BACKGROUND] No target vehicle found for watch command.");
                 mainHandler.post(() -> FeedbackUtils.sendCmdResultAckToWatch(this, Constants.COMMAND_SYSTEM_FAILURE));
@@ -158,7 +169,7 @@ public class WearMessageListenerService extends WearableListenerService {
 
     private void executeScheduledEngineRunEvent(long targetEpoch) {
         wearExecutor.execute(() -> {
-            Vehicle selectedVehicle = loadSelectedVehicleSync();
+            Vehicle selectedVehicle = loadSelectedVehicleSync(null);
             if (selectedVehicle == null) {
                 return;
             }
@@ -188,11 +199,12 @@ public class WearMessageListenerService extends WearableListenerService {
     // --- Background Vehicle Lookup ---
 
     @Nullable
-    private Vehicle loadSelectedVehicleSync() {
+    private Vehicle loadSelectedVehicleSync(@Nullable String vehicleId) {
         if (vehicleRepository == null) {
             return null;
         }
-        Vehicle selectedVehicle = vehicleRepository.getDefaultVehicle();
+        Vehicle selectedVehicle = vehicleId != null ? vehicleRepository.getVehicleById(vehicleId)
+                : vehicleRepository.getDefaultVehicle();
         if (selectedVehicle == null || selectedVehicle.getMacAddress() == null || selectedVehicle.getMacAddress().trim().isEmpty()) {
             return null;
         }

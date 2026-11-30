@@ -46,7 +46,7 @@ public class MainActivity extends Activity {
     }
 
     private void handleStartAction() {
-        ActionUtil.transmitActionToPhone(this, Constants.START_PATH, "Cranking Engine...");
+        ActionUtil.transmitActionToPhone(this, Constants.START_PATH, "Cranking Engine...", null);
 
         btnStart.setEnabled(false);
         btnStart.setAlpha(0.5f);
@@ -58,7 +58,7 @@ public class MainActivity extends Activity {
     }
 
     private void handleStopAction() {
-        ActionUtil.transmitActionToPhone(this, ActionUtil.STOP_PATH, "Killing Engine...");
+        ActionUtil.transmitActionToPhone(this, ActionUtil.STOP_PATH, "Killing Engine...", null);
 
         btnStop.setEnabled(false);
         btnStop.setAlpha(0.5f);

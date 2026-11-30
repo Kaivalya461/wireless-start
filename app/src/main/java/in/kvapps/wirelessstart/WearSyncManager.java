@@ -6,6 +6,7 @@ import static in.kvapps.wirelessstart.enums.ConnectionState.DISCONNECTED;
 import android.content.Context;
 import android.util.Log;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.text.SimpleDateFormat;
@@ -20,15 +21,15 @@ import in.kvapps.wirelessstart.ble.VehicleEventRepository;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.dto.VehicleEventData;
 import in.kvapps.wirelessstart.enums.VehicleEventType;
-import in.kvapps.wirelessstart.model.Vehicle;
+import in.kvapps.wirelessstart.repository.CommandEventRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.enums.VehicleNearbyEvent;
 import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
 import in.kvapps.wirelessstart.util.FeedbackUtils;
 import in.kvapps.wirelessstart.util.WearSyncUtils;
 
 @Singleton
-public class WearSyncManager implements VehicleEventRepository.VehicleEventListener {
+public class WearSyncManager implements VehicleEventRepository.VehicleEventListener, CommandEventRepository.CommandEventListener {
     private static final String TAG = "WearSyncManager";
     private static final SimpleDateFormat LOG_TIME_FORMAT =
             new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US);
@@ -36,15 +37,20 @@ public class WearSyncManager implements VehicleEventRepository.VehicleEventListe
     private final Context context;
     private final VehicleRepository vehicleRepository;
     private final PreferenceManager preferenceManager;
+    private final CommandEventRepository commandEventRepository;
 
     @Inject
     public WearSyncManager(@ApplicationContext Context context,
                            VehicleRepository vehicleRepository,
-                           PreferenceManager preferenceManager) {
+                           PreferenceManager preferenceManager,
+                           CommandEventRepository commandEventRepository) {
         this.context = context;
         this.vehicleRepository = vehicleRepository;
         this.preferenceManager = preferenceManager;
+        this.commandEventRepository = commandEventRepository;
+
         VehicleEventRepository.getInstance().addListener(this);
+        this.commandEventRepository.addListener(this);
     }
 
     @Override
@@ -63,61 +69,108 @@ public class WearSyncManager implements VehicleEventRepository.VehicleEventListe
                 // Do Nothing
                 break;
             case READY_FOR_CONTROL:
-                WearSyncUtils.syncBleStatusToWatch(context, true, CONNECTED.getDisplayName());
-                FeedbackUtils.sendHapticToWatch(context, Constants.HAPTIC_CONNECT);
+                WearSyncUtils.syncConnComplicationState(context, true, CONNECTED.getDisplayName());
+                sendVehicleEventToWatchAsync(
+                        macAddress,
+                        VehicleNearbyEvent.READY,
+                        vehicleEventData != null ? vehicleEventData.getRssi() : 0,
+                        true
+                );
                 break;
             case LINK_LOSS_DISCONNECT:
-                WearSyncUtils.syncBleStatusToWatch(context, false, DISCONNECTED.getDisplayName());
-                FeedbackUtils.sendHapticToWatch(context, Constants.HAPTIC_DISCONNECT);
+                WearSyncUtils.syncConnComplicationState(context, false, DISCONNECTED.getDisplayName());
+                sendVehicleEventToWatchAsync(
+                        macAddress,
+                        VehicleNearbyEvent.DISCONNECT,
+                        vehicleEventData != null ? vehicleEventData.getRssi() : 0,
+                        false
+                );
                 break;
             case ENTERED_NEARBY:
-                sendNearbyUpdateAsync(macAddress, vehicleEventData, true);
+                sendVehicleEventToWatchAsync(
+                        macAddress,
+                        VehicleNearbyEvent.ENTERED_NEARBY,
+                        vehicleEventData != null ? vehicleEventData.getRssi() : 0,
+                        vehicleEventData != null && vehicleEventData.isConnected()
+                );
                 break;
             case EXITED_NEARBY:
-                sendNearbyUpdateAsync(macAddress, vehicleEventData, false);
+                sendVehicleEventToWatchAsync(
+                        macAddress,
+                        VehicleNearbyEvent.EXITED_NEARBY,
+                        vehicleEventData != null ? vehicleEventData.getRssi() : 0,
+                        vehicleEventData != null && vehicleEventData.isConnected()
+                );
                 break;
         }
     }
 
-    private void sendNearbyUpdateAsync(@Nullable String macAddress,
-                                       @Nullable VehicleEventData vehicleEventData,
-                                       boolean isNearby) {
-        if (vehicleRepository == null || vehicleEventData == null || macAddress == null) {
+    @Override
+    public void onCommandEvent(@NonNull String macAddress,
+                               @Nullable String command,
+                               @Nullable String result) {
+        if (preferenceManager == null || !preferenceManager.isWatchSyncEnabled()) {
             return;
         }
 
-        long startMs = System.currentTimeMillis();
-        Log.d(TAG, "[" + formatTimestamp(startMs) + "] Requesting vehicle for nearby event"
-                + " | mac=" + macAddress
-                + " | isNearby=" + isNearby
-                + " | rssi=" + vehicleEventData.getRssi());
-
-        vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
-            long callbackMs = System.currentTimeMillis();
-            if (vehicle == null) {
-                Log.w(TAG, "[" + formatTimestamp(callbackMs) + "] No vehicle found for nearby event MAC: "
-                        + macAddress + " (dbLookupMs=" + (callbackMs - startMs) + ")");
-                return;
-            }
-            VehicleNearbyPayload payload = new VehicleNearbyPayload(
-                    vehicle.getId(),
-                    vehicle.getName(),
-                    vehicleEventData.getRssi(),
-                    vehicleEventData.isConnected(),
-                    isNearby
-            );
-            Log.d(TAG, "[" + formatTimestamp(callbackMs) + "] Calling sendVehicleNearbyToWatch"
-                    + " | vehicle=" + vehicle.getName()
-                    + " | isNearby=" + isNearby
-                    + " | rssi=" + vehicleEventData.getRssi()
-                    + " | dbLookupMs=" + (callbackMs - startMs));
-            FeedbackUtils.sendVehicleNearbyToWatch(context, payload);
-        });
+        sendActionResponseToWatchAsync(macAddress, command, result);
     }
 
     private static String formatTimestamp(long epochMs) {
         synchronized (LOG_TIME_FORMAT) {
             return LOG_TIME_FORMAT.format(new Date(epochMs));
         }
+    }
+
+    private void sendVehicleEventToWatchAsync(@Nullable String macAddress,
+                                              @NonNull VehicleNearbyEvent event,
+                                              int rssi,
+                                              boolean isConnected) {
+        if (vehicleRepository == null || macAddress == null) {
+            return;
+        }
+
+        vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
+            String vehicleId = vehicle != null ? vehicle.getId() : "";
+            String vehicleName = vehicle != null ? vehicle.getName() : macAddress;
+
+            VehicleNearbyPayload payload = new VehicleNearbyPayload(
+                    vehicleId,
+                    vehicleName,
+                    event,
+                    rssi,
+                    isConnected,
+                    null
+            );
+
+            FeedbackUtils.sendVehicleNearbyToWatch(context, payload);
+        });
+    }
+
+    private void sendActionResponseToWatchAsync(@NonNull String macAddress,
+                                                @Nullable String command,
+                                                @Nullable String result) {
+        if (vehicleRepository == null) {
+            return;
+        }
+
+        vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
+            String vehicleId = vehicle != null ? vehicle.getId() : "";
+            String vehicleName = vehicle != null ? vehicle.getName() : macAddress;
+
+            VehicleNearbyPayload.ActionResult actionResult =
+                    new VehicleNearbyPayload.ActionResult(command, result);
+
+            VehicleNearbyPayload payload = new VehicleNearbyPayload(
+                    vehicleId,
+                    vehicleName,
+                    VehicleNearbyEvent.ACTION_RESPONSE,
+                    -999,
+                    true,
+                    actionResult
+            );
+
+            FeedbackUtils.sendVehicleNearbyToWatch(context, payload);
+        });
     }
 }

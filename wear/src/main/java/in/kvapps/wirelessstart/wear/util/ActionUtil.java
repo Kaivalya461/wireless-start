@@ -3,6 +3,10 @@ package in.kvapps.wirelessstart.wear.util;
 import android.content.Context;
 import android.util.Log;
 import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.wearable.CapabilityClient;
 import com.google.android.gms.wearable.CapabilityInfo;
@@ -10,6 +14,8 @@ import com.google.android.gms.wearable.Node;
 import com.google.android.gms.wearable.PutDataMapRequest;
 import com.google.android.gms.wearable.PutDataRequest;
 import com.google.android.gms.wearable.Wearable;
+
+import java.nio.charset.StandardCharsets;
 import java.util.Set;
 
 import in.kvapps.wirelessstart.shared.Constants;
@@ -17,7 +23,14 @@ import in.kvapps.wirelessstart.shared.Constants;
 public class ActionUtil {
     public static final String STOP_PATH = Constants.STOP_PATH;
 
-    public static void transmitActionToPhone(Context context, String targetPath, String promptText) {
+    public static void transmitActionToPhone(@NonNull Context context,
+                                             @NonNull String targetPath,
+                                             @Nullable String promptText,
+                                             @Nullable String vehicleId) {
+        byte[] payload = (vehicleId != null && !vehicleId.trim().isEmpty())
+                ? vehicleId.trim().getBytes(StandardCharsets.UTF_8)
+                : new byte[0];
+
         Task<CapabilityInfo> lookupTask = Wearable.getCapabilityClient(context)
                 .getCapability("dio_phone_app", CapabilityClient.FILTER_REACHABLE);
 
@@ -31,9 +44,12 @@ public class ActionUtil {
 
             for (Node communicationNode : availableNodes) {
                 Wearable.getMessageClient(context)
-                        .sendMessage(communicationNode.getId(), targetPath, new byte[0])
-                        .addOnSuccessListener(aVoid ->
-                                Toast.makeText(context, promptText, Toast.LENGTH_SHORT).show());
+                        .sendMessage(communicationNode.getId(), targetPath, payload)
+                        .addOnSuccessListener(aVoid -> {
+                            if (promptText != null && !promptText.isEmpty()) {
+                                Toast.makeText(context, promptText, Toast.LENGTH_SHORT).show();
+                            }
+                        });
             }
         });
 

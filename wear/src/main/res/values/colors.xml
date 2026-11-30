@@ -15,4 +15,8 @@
     <!-- Vehicle Nearby Pulse Colors -->
     <color name="pulse_core_color">#FFB3E5FC</color> <!-- Bright Sky Blue -->
     <color name="pulse_glow_color">#FF00F0FF</color> <!-- Deep Electric Cyan -->
+    <color name="entered_nearby_core_color">#7B5CFF</color>
+    <color name="entered_nearby_glow_color">#AB4CFD</color>
+    <color name="disconnect_core_color">#FF6E40</color>
+    <color name="disconnect_glow_color">#FFFF3D00</color>
 </resources>

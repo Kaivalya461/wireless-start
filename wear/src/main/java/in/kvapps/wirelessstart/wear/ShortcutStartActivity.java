@@ -23,7 +23,7 @@ public class ShortcutStartActivity extends Activity {
         setContentView(R.layout.activity_shortcut_start);
 
         // Command - Fire the start request path to phone
-        ActionUtil.transmitActionToPhone(this, Constants.START_PATH, "Cranking Engine...");
+        ActionUtil.transmitActionToPhone(this, Constants.START_PATH, "Cranking Engine...", null);
 
         // Animation - Start creeping slowly toward the finish line while waiting
         edgeView = findViewById(R.id.edgeAnimationView);

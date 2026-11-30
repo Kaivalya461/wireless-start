@@ -6,11 +6,11 @@ public class Constants {
     public static final String STOP_PATH = "/dio/engine_stop";
     public static final String FLIP_FLOP_PATH = "/dio/flip_flop_action";
     public static final String VIBRATE_PATH = "/dio/trigger_vibrate"; // Phone and ESP32 connection completion
+    public static final String VEHICLE_NEARBY_EVENT_PATH = "/dio/vehicle_nearby_event"; // Sync messages like Connect, Disconnect, EnteredNearby, etc
     public static final String START_COMMAND_RESULT_PATH = "/dio/start_command_result";
     public static final String TARGET_DEVICE_CONNECTION_STATUS = "/dio/target_device_connection_status";
     public static final String ENGINE_SCHEDULE_PATH = "/dio/schedule_engine_path";
     public static final String SYNC_ENGINE_SCHEDULE_PATH = "/dio/sync_schedule_engine_path";
-    public static final String VEHICLE_NEARBY_PATH = "dio/vehicle_nearby_path";
 
     // Common Tags or Shared Extras if needed
     public static final String WEAR_DATA_LAYER_TAG = "DioWearDataLayer";

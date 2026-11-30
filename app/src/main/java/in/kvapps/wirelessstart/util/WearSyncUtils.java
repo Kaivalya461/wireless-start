@@ -9,7 +9,7 @@ import com.google.android.gms.wearable.Wearable;
 import in.kvapps.wirelessstart.shared.Constants;
 
 public class WearSyncUtils {
-    public static void syncBleStatusToWatch(Context context, boolean isConnected, String statusText) {
+    public static void syncConnComplicationState(Context context, boolean isConnected, String statusText) {
         PutDataMapRequest dataMap = PutDataMapRequest.create(Constants.TARGET_DEVICE_CONNECTION_STATUS);
 
         dataMap.getDataMap().putBoolean("is_connected", isConnected);

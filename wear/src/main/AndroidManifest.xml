@@ -62,7 +62,8 @@
         <!-- Proximity Start Activity -->
         <activity
             android:name=".NearbyVehicleActivity"
-            android:label="Proximity: Start Engine"
+            android:label="Wireless Start: Proximity Start"
+            android:icon="@mipmap/ic_shortcut_proximity_start"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:taskAffinity=""
             android:launchMode="singleInstance"

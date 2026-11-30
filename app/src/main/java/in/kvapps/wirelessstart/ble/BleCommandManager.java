@@ -18,6 +18,7 @@ import in.kvapps.wirelessstart.enums.CommandActionType;
 import in.kvapps.wirelessstart.enums.VehicleEventType;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleSettings;
+import in.kvapps.wirelessstart.repository.CommandEventRepository;
 import in.kvapps.wirelessstart.repository.CommandLogsRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
 import in.kvapps.wirelessstart.shared.Constants;
@@ -31,6 +32,7 @@ public class BleCommandManager implements VehicleEventRepository.VehicleEventLis
     private final BleManager bleManager;
     private final VehicleRepository vehicleRepository;
     private final CommandLogsRepository commandLogsRepository;
+    private final CommandEventRepository commandEventRepository;
     private final ExecutorService commandExecutor = Executors.newSingleThreadExecutor();
 
     private String pendingCommand;
@@ -58,11 +60,13 @@ public class BleCommandManager implements VehicleEventRepository.VehicleEventLis
     public BleCommandManager(@ApplicationContext Context context,
                              BleManager bleManager,
                              VehicleRepository vehicleRepository,
-                             CommandLogsRepository commandLogsRepository) {
+                             CommandLogsRepository commandLogsRepository,
+                             CommandEventRepository commandEventRepository) {
         this.context = context.getApplicationContext();
         this.bleManager = bleManager;
         this.vehicleRepository = vehicleRepository;
         this.commandLogsRepository = commandLogsRepository;
+        this.commandEventRepository = commandEventRepository;
     }
 
     /**
@@ -204,6 +208,9 @@ public class BleCommandManager implements VehicleEventRepository.VehicleEventLis
         activeCallback = null;
 
         if (targetMac != null) {
+            if (commandEventRepository != null) {
+                commandEventRepository.emitCommandEvent(targetMac, executedCommand, result);
+            }
             commandExecutor.execute(() -> commandLogsRepository.insertLog(
                     targetMac,
                     executedCommand,

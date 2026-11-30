@@ -23,7 +23,7 @@ public class ShortcutFlipFlopActivity extends Activity {
         setContentView(R.layout.activity_shortcut_start);
 
         // Command - Fire the start request path to phone
-        ActionUtil.transmitActionToPhone(this, Constants.FLIP_FLOP_PATH, "Flip-flop initiated...");
+        ActionUtil.transmitActionToPhone(this, Constants.FLIP_FLOP_PATH, "Flip-flop initiated...", null);
 
         // Animation - Start creeping slowly toward the finish line while waiting
         edgeView = findViewById(R.id.edgeAnimationView);

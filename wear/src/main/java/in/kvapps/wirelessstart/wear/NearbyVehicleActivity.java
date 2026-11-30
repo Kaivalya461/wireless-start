@@ -1,63 +1,116 @@
 package in.kvapps.wirelessstart.wear;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.view.MotionEvent;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
 import in.kvapps.wirelessstart.wear.pubsub.NearbyVehicleEventBus;
+import in.kvapps.wirelessstart.wear.util.ActionUtil;
 import in.kvapps.wirelessstart.wear.util.PulsingGlowView;
 
 public class NearbyVehicleActivity extends Activity {
-    private PulsingGlowView pulsingGlowView;
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private Runnable finishRunnable;
-    private boolean isFinished = false;
 
-    // Define the single listener instance
+    private static final long AUTO_FINISH_TIMEOUT_MS = 10000L;
+    private static final long DISCONNECT_TIMEOUT_MS = 5000L;
+    private static final long PRE_ANIMATION_START_DELAY_MS = 220L;
+    private static final long POST_FADE_FINISH_DELAY_MS = 110L;
+
+    @Nullable
+    private PulsingGlowView pulsingGlowView;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    @Nullable
+    private Runnable finishRunnable;
+    @Nullable
+    private Runnable startPulseRunnable;
+    @Nullable
+    private Runnable finishAfterFadeRunnable;
+
+    private boolean isFinished = false;
+    private boolean isEnteredNearby = false;
+    @NonNull
+    private String vehicleName = "";
+    @NonNull
+    private String commandLabel = "";
+    @Nullable
+    private String currentVehicleId = null;
+
     private final NearbyVehicleEventBus.NearbyVehicleCallbackListener nearbyListener =
-            () -> handleEventCompletion(true);
+            new NearbyVehicleEventBus.NearbyVehicleCallbackListener() {
+                @Override
+                public void onStopPulseEffect(@NonNull VehicleNearbyPayload payload) {
+                    handleActionResponse(payload);
+                }
+
+                @Override
+                public void onEnteredNearby(@NonNull VehicleNearbyPayload payload) {
+                    handleEnteredNearby(payload);
+                }
+
+                @Override
+                public void onDisconnect(@NonNull VehicleNearbyPayload payload) {
+                    handleDisconnected(payload);
+                }
+            };
+
+    // --- Lifecycle ---
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
+    protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_proximity_start);
 
-        // Setup PulsingGlowView and start continuous pulse animation
         pulsingGlowView = findViewById(R.id.pulsingGlowView);
+        finishRunnable = () -> finishWithFadeOut(false);
+
+        Intent intent = getIntent();
+        applyIntent(intent);
+        scheduleAutoFinish(resolveTimeoutMs(intent));
+    }
+
+    @Override
+    protected void onNewIntent(@Nullable Intent intent) {
+        super.onNewIntent(intent);
+        if (intent == null) {
+            return;
+        }
+        cancelPendingCallbacks();
+        setIntent(intent);
+        isFinished = false;
+        isEnteredNearby = false;
+
         if (pulsingGlowView != null) {
-            pulsingGlowView.startPulsing();
+            pulsingGlowView.resetForNewIntent();
         }
 
-        // Time-based fallback: Pulse for 10 seconds, then fade out and finish if no event arrives
-        finishRunnable = () -> {
-            handleEventCompletion(false);
-        };
-
-        // Post the 10-second timer
-        handler.postDelayed(finishRunnable, 10000);
+        applyIntent(intent);
+        scheduleAutoFinish(resolveTimeoutMs(intent));
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        // Set the active listener when the activity comes to the foreground
         NearbyVehicleEventBus.setListener(nearbyListener);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        // DO NOT Clear the listener when leaving as this animation could be overlapped with another causing missed events in this animation.
-//        NearbyVehicleEventBus.setListener(null);
+        // Keep listener active across overlapping animation transitions.
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        // Fade away and finish immediately if the user touches anywhere on the screen
         if (event.getAction() == MotionEvent.ACTION_DOWN) {
-            handleEventCompletion(false);
+            finishWithFadeOut(false);
             return true;
         }
         return super.onTouchEvent(event);
@@ -67,26 +120,220 @@ public class NearbyVehicleActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         NearbyVehicleEventBus.setListener(null);
-        if (finishRunnable != null) {
-            handler.removeCallbacks(finishRunnable);
-        }
-        handler.removeCallbacksAndMessages(null);
+        cancelPendingCallbacks();
+        finishRunnable = null;
+        mainHandler.removeCallbacksAndMessages(null);
     }
 
-    private void handleEventCompletion(boolean isSuccess) {
-        if (isFinished) return;
-        isFinished = true;
+    // --- Intent & State Setup ---
 
-        // Cancel the 10-second fallback timer since we got a response or finished
-        if (finishRunnable != null) {
-            handler.removeCallbacks(finishRunnable);
+    private void applyIntent(@Nullable Intent intent) {
+        currentVehicleId = extractTrimmedOrNull(intent, PhoneMessageListenerService.EXTRA_VEHICLE_ID);
+        vehicleName = extractTrimmedOrEmpty(intent, PhoneMessageListenerService.EXTRA_VEHICLE_NAME);
+        commandLabel = "";
+        boolean disconnectOnly = isDisconnectOnly(intent);
+
+        if (pulsingGlowView != null) {
+            pulsingGlowView.setPerimeterText(vehicleName);
+            pulsingGlowView.setCommandPerimeterText(commandLabel);
+        }
+
+        if (disconnectOnly) {
+            isEnteredNearby = false;
+            if (pulsingGlowView != null) {
+                pulsingGlowView.setDisconnectColors();
+            }
+            return;
+        }
+
+        if (isManualTrigger(intent)) {
+            ActionUtil.transmitActionToPhone(this, Constants.FLIP_FLOP_PATH, "", currentVehicleId);
+        }
+
+        scheduleStartPulse();
+    }
+
+    private boolean isDisconnectOnly(@Nullable Intent intent) {
+        return intent != null
+                && intent.getBooleanExtra(PhoneMessageListenerService.EXTRA_DISCONNECT_ONLY, false);
+    }
+
+    private boolean isManualTrigger(@Nullable Intent intent) {
+        if (intent == null) {
+            return false;
+        }
+        // Hardware double-tap launches omit service extras, so default to true.
+        if (!intent.hasExtra(PhoneMessageListenerService.EXTRA_MANUAL_TRIGGER)) {
+            return true;
+        }
+        return intent.getBooleanExtra(PhoneMessageListenerService.EXTRA_MANUAL_TRIGGER, false);
+    }
+
+    // --- Vehicle Event Handlers ---
+
+    private void handleActionResponse(@NonNull VehicleNearbyPayload payload) {
+        if (isFinished || payload.getActionResult() == null) {
+            return;
         }
 
         if (pulsingGlowView != null) {
-            // Pass isSuccess and a completion callback to finish the activity when animations end
-            pulsingGlowView.startFadeOut(isSuccess, this::finish);
+            String displayName = resolveDisplayName(payload.getVehicleName());
+            String parsedCommand = extractCommandLabel(payload.getActionResult());
+            pulsingGlowView.setPerimeterText(displayName);
+            pulsingGlowView.setCommandPerimeterText(parsedCommand);
+        }
+
+        finishWithFadeOut(resolveActionSuccess(payload));
+    }
+
+    private void handleEnteredNearby(@NonNull VehicleNearbyPayload payload) {
+        if (isFinished) {
+            return;
+        }
+        isEnteredNearby = true;
+        if (pulsingGlowView != null) {
+            pulsingGlowView.setNearbyColors();
+        }
+        scheduleAutoFinish(AUTO_FINISH_TIMEOUT_MS);
+    }
+
+    private void handleDisconnected(@NonNull VehicleNearbyPayload payload) {
+        if (isFinished) {
+            return;
+        }
+        isEnteredNearby = false;
+        if (pulsingGlowView != null) {
+            pulsingGlowView.setDisconnectColors();
+        }
+        scheduleAutoFinish(DISCONNECT_TIMEOUT_MS);
+    }
+
+    // --- Finish & Timer Helpers ---
+
+    private long resolveTimeoutMs(@Nullable Intent intent) {
+        return isDisconnectOnly(intent) ? DISCONNECT_TIMEOUT_MS : AUTO_FINISH_TIMEOUT_MS;
+    }
+
+    private void scheduleStartPulse() {
+        cancelStartPulse();
+        if (pulsingGlowView == null) {
+            return;
+        }
+        startPulseRunnable = () -> {
+            if (!isFinishing() && !isDestroyed() && !isFinished && pulsingGlowView != null) {
+                pulsingGlowView.startPulsing();
+            }
+        };
+        mainHandler.postDelayed(startPulseRunnable, PRE_ANIMATION_START_DELAY_MS);
+    }
+
+    private void cancelStartPulse() {
+        if (startPulseRunnable != null) {
+            mainHandler.removeCallbacks(startPulseRunnable);
+            startPulseRunnable = null;
+        }
+    }
+
+    private void scheduleAutoFinish(long timeoutMs) {
+        cancelAutoFinish();
+        if (finishRunnable != null) {
+            mainHandler.postDelayed(finishRunnable, timeoutMs);
+        }
+    }
+
+    private void cancelAutoFinish() {
+        if (finishRunnable != null) {
+            mainHandler.removeCallbacks(finishRunnable);
+        }
+    }
+
+    private void cancelFinishAfterFade() {
+        if (finishAfterFadeRunnable != null) {
+            mainHandler.removeCallbacks(finishAfterFadeRunnable);
+            finishAfterFadeRunnable = null;
+        }
+    }
+
+    private void cancelPendingCallbacks() {
+        cancelAutoFinish();
+        cancelStartPulse();
+        cancelFinishAfterFade();
+    }
+
+    private void finishWithFadeOut(boolean isSuccess) {
+        if (isFinished) {
+            return;
+        }
+        isFinished = true;
+        cancelStartPulse();
+        cancelAutoFinish();
+        cancelFinishAfterFade();
+
+        if (pulsingGlowView != null) {
+            pulsingGlowView.startFadeOut(
+                    isSuccess,
+                    () -> {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        finishAfterFadeRunnable = () -> {
+                            finishAfterFadeRunnable = null;
+                            if (!isFinishing() && !isDestroyed() && isFinished) {
+                                finish();
+                            }
+                        };
+                        mainHandler.postDelayed(finishAfterFadeRunnable, POST_FADE_FINISH_DELAY_MS);
+                    }
+            );
         } else {
             finish();
         }
+    }
+
+    // --- Formatting Helpers ---
+
+    private boolean resolveActionSuccess(@NonNull VehicleNearbyPayload payload) {
+        VehicleNearbyPayload.ActionResult result = payload.getActionResult();
+        return result != null && Constants.COMMAND_SUCCESS.equals(result.getStatus());
+    }
+
+    @NonNull
+    private String resolveDisplayName(@Nullable String candidateName) {
+        if (!TextUtils.isEmpty(candidateName) && !candidateName.trim().isEmpty()) {
+            return candidateName.trim();
+        }
+        return vehicleName;
+    }
+
+    @NonNull
+    private String extractCommandLabel(@Nullable VehicleNearbyPayload.ActionResult actionResult) {
+        if (actionResult == null || actionResult.getCommand() == null) {
+            return "";
+        }
+        String trimmed = actionResult.getCommand().trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        int colonIndex = trimmed.indexOf(':');
+        String prefix = colonIndex >= 0 ? trimmed.substring(0, colonIndex) : trimmed;
+        return prefix.trim();
+    }
+
+    @Nullable
+    private String extractTrimmedOrNull(@Nullable Intent intent, @NonNull String key) {
+        if (intent == null) {
+            return null;
+        }
+        String value = intent.getStringExtra(key);
+        if (value == null || value.trim().isEmpty()) {
+            return null;
+        }
+        return value.trim();
+    }
+
+    @NonNull
+    private String extractTrimmedOrEmpty(@Nullable Intent intent, @NonNull String key) {
+        String value = extractTrimmedOrNull(intent, key);
+        return value != null ? value : "";
     }
 }

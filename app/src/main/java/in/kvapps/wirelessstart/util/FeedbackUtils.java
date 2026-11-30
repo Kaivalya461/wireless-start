@@ -34,8 +34,6 @@ import in.kvapps.wirelessstart.shared.Constants;
 import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
 
 public class FeedbackUtils {
-    private static final String VIBRATE_MESSAGE_PATH = Constants.VIBRATE_PATH;
-
     private static final Gson GSON = new Gson();
     private static final String TAG = "sendVehicleNearbyToWatch";
 
@@ -59,17 +57,6 @@ public class FeedbackUtils {
             int[] amplitudes = {0, 255, 0, 255}; // Full intensity
             vibrator.vibrate(android.os.VibrationEffect.createWaveform(timings, amplitudes, -1));
         }
-    }
-
-    /**
-     * Sends a haptic command to the watch.
-     * @param context The application context
-     * @param hapticType Constants.HAPTIC_SUCCESS or Constants.HAPTIC_DISCONNECT
-     */
-    public static void sendHapticToWatch(Context context, String hapticType) {
-        if (context == null || hapticType == null) return;
-        byte[] payload = hapticType.getBytes(StandardCharsets.UTF_8);
-        sendMessageToConnectedNodes(context, VIBRATE_MESSAGE_PATH, payload);
     }
 
     /**
@@ -122,7 +109,7 @@ public class FeedbackUtils {
         }
 
         byte[] payload = GSON.toJson(payloadObj).getBytes(StandardCharsets.UTF_8);
-        sendMessageToConnectedNodes(context, Constants.VEHICLE_NEARBY_PATH, payload);
+        sendMessageToConnectedNodes(context, Constants.VEHICLE_NEARBY_EVENT_PATH, payload);
     }
 
     public static void showConnectionNotification(Context context, boolean isConnected, long uptimeMillis,

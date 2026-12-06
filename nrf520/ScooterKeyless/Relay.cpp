@@ -19,7 +19,7 @@ const unsigned long DEFAULT_PULSE_MS       = 1500;
 const unsigned long STARTER_COOLDOWN_MS    = 3000;
 
 // Fail-Safe Variables
-const unsigned long DISCONNECT_GRACE_PERIOD_MS = 20000;
+const unsigned long DISCONNECT_GRACE_PERIOD_MS = 15000;
 unsigned long disconnectionStartTime       = 0;
 bool isDisconnectTimerActive               = false;
 bool lastBleConnectionState                = false;

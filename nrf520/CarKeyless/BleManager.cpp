@@ -203,6 +203,7 @@ static bool handleClaimOwner() {
     return true;
 }
 
+/// handleIncomingCommand
 void handleIncomingCommand(const uint8_t* data, size_t length) {
     if (!bleConnected || data == nullptr || length == 0) return;
 
@@ -240,6 +241,7 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
     uint8_t cmdId = data[0];
     uint8_t seqId = data[1];
 
+    // Extract command string payload based on packet type
     String command = "";
     for (size_t i = 2; i < length; i++) {
         command += (char)data[i];
@@ -274,6 +276,7 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
     bool executionSuccess = true;
     uint8_t ackStatus = ACK_STATUS_SUCCESS;
 
+/// Vehicle Control Commands
     switch (cmdId) {
         case 0x01: // UNLOCK
             if (!currentConfig.isUnlockEnabled) {

@@ -1,6 +1,7 @@
 #include "Relay.h"
 #include "BleManager.h"
 #include "ConfigManager.h"
+#include "AuthManager.h"
 
 DeviceConfig currentConfig;
 
@@ -33,13 +34,14 @@ void setup() {
     // NOW burn the config safely after Serial is ready to print messages
     // Make sure the vehicle name is <= 9 characters to stay within the default BLE ATT MTU limit of nrf52.
     // burnVehicleConfig("Bike", 1, 1, 0, 0, 1);
+    // authResetAllSlots();
 
     // 4. Initialize sub-components (Pass currentConfig.deviceName to your BLE init)
     initRelays();
     initBle();
 
     if (usbConnected) {
-        Serial.println(">>> Modular Scooter Controller Initialized (Low Power Mode Ready)!");
+        Serial.println(">>> Modular Scooter Controller Initialized! ---> (v5.1 - HMAC Auth)");
     }
 }
 

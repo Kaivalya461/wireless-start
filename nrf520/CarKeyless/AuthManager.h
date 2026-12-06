@@ -12,7 +12,9 @@ static const uint8_t HMAC_TAG_LEN   = 32; // Full HMAC-SHA256 tag
 enum AuthRole : uint8_t {
     AUTH_ROLE_NONE    = 0,
     AUTH_ROLE_OWNER   = 1,
-    AUTH_ROLE_TRUSTED = 2
+    AUTH_ROLE_TRUSTED = 2,
+    AUTH_ROLE_REVOKED = 3,
+    AUTH_ROLE_INVITED = 4
 };
 
 struct AuthSlot {

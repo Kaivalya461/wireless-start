@@ -44,7 +44,7 @@ void setup() {
 
     if (usbConnected) {
         Serial.print("Loaded Device Name: "); Serial.println(currentConfig.deviceName);
-        Serial.println(">>> Modular Keyless Controller Initialized (Low Power Mode Ready)! ---> (v5.0 - HMAC Auth)");
+        Serial.println(">>> Modular Keyless Controller Initialized! ---> (v5.1 - HMAC Auth)");
     }
 }
 

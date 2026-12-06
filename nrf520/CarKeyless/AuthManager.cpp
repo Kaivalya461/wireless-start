@@ -85,7 +85,7 @@ static bool deactivateSlot(uint8_t slotId) {
     if (slot == nullptr) return false;
 
     slot->active = false;
-    slot->role   = AUTH_ROLE_NONE;
+    slot->role   = AUTH_ROLE_REVOKED;
     memset(slot->secret, 0, HMAC_KEY_LEN);
     return true;
 }
@@ -151,6 +151,14 @@ bool authVerifyResponse(uint8_t slotId, const uint8_t providedMac[HMAC_TAG_LEN])
         return false;
     }
 
+    // Reject revoked or unrecognized roles if ever present on an active slot
+    if (slot->role != AUTH_ROLE_OWNER &&
+        slot->role != AUTH_ROLE_TRUSTED &&
+        slot->role != AUTH_ROLE_INVITED) {
+        authResetSession();
+        return false;
+    }
+
     uint8_t expectedMac[HMAC_TAG_LEN];
     computeHmacSha256(slot->secret, HMAC_KEY_LEN, s_nonce, NONCE_LEN, expectedMac);
 
@@ -166,9 +174,20 @@ bool authVerifyResponse(uint8_t slotId, const uint8_t providedMac[HMAC_TAG_LEN])
         return false;
     }
 
+    bool promotedToTrusted = false;
+    if (slot->role == AUTH_ROLE_INVITED) {
+        slot->role = AUTH_ROLE_TRUSTED;
+        promotedToTrusted = true;
+    }
+
     s_authenticated = true;
     s_role          = slot->role;
     s_slotId        = slot->slotId;
+
+    if (promotedToTrusted) {
+        saveConfig();
+    }
+
     return true;
 }
 
@@ -202,15 +221,15 @@ bool authAddTrustedUser(AuthSlot* outSlot) {
         return false;
     }
 
-    AuthSlot* trustedSlot = allocateFreeSlot(AUTH_ROLE_TRUSTED);
-    if (trustedSlot == nullptr) {
+    AuthSlot* invitedSlot = allocateFreeSlot(AUTH_ROLE_INVITED);
+    if (invitedSlot == nullptr) {
         return false;
     }
 
     saveConfig();
 
     if (outSlot != nullptr) {
-        *outSlot = *trustedSlot;
+        *outSlot = *invitedSlot;
     }
     return true;
 }

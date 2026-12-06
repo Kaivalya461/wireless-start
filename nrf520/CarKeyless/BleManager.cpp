@@ -14,9 +14,14 @@
 const unsigned long DEFAULT_UNLOCK_PULSE_MS = 500;
 const unsigned long DEFAULT_LOCK_PULSE_MS   = 500;
 
+static const uint8_t CMD_ADD_TRUSTED_USER = 0x21;
+static const uint8_t CMD_REVOKE_SLOT      = 0x22;
+static const uint8_t CMD_GET_ALL_SLOTS    = 0x23;
+
 static const uint8_t ACK_STATUS_SUCCESS     = 0x00;
 static const uint8_t ACK_STATUS_FAILED      = 0x81;
 static const uint8_t ACK_STATUS_AUTH_FAILED = 0x82;
+static const uint8_t ACK_STATUS_SLOTS_FULL  = 0x83;
 
 // BLE Service and Characteristic
 BLEService scooterService(SERVICE_UUID);
@@ -94,9 +99,27 @@ static void sendSlotProvisioned(const AuthSlot* slot) {
     customCharacteristic.notify(pkt, sizeof(pkt));
 }
 
+static void sendAllSlots() {
+    if (!bleConnected) return;
+
+    // Sends slotId and role only for every slot index (never secret keys)
+    for (uint8_t i = 0; i < MAX_AUTH_SLOTS; i++) {
+        const AuthSlot& slot = currentConfig.authSlots[i];
+        uint8_t slotId = (slot.slotId != 0) ? slot.slotId : (uint8_t)(i + 1);
+        uint8_t role   = slot.active ? slot.role : slot.role; // AUTH_ROLE_OWNER/TRUSTED when active, AUTH_ROLE_REVOKED or AUTH_ROLE_NONE when inactive
+
+        String entry = "SLOT:" + String(slotId) + "," + String(role);
+        customCharacteristic.notify((const uint8_t*)entry.c_str(), entry.length());
+        delay(15);
+    }
+}
+
 void sendAppAck(uint8_t cmdId, uint8_t seqId, uint8_t status) {
     if (!bleConnected || seqId == 0) return;
-    if (status != ACK_STATUS_AUTH_FAILED && !authIsAuthenticated()) return;
+    bool isErrorStatus = (status == ACK_STATUS_FAILED
+                          || status == ACK_STATUS_AUTH_FAILED
+                          || status == ACK_STATUS_SLOTS_FULL);
+    if (!isErrorStatus && !authIsAuthenticated()) return;
 
     uint8_t ackPayload[3] = { cmdId, seqId, status };
     customCharacteristic.notify(ackPayload, sizeof(ackPayload));
@@ -208,8 +231,8 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
         return;
     }
 
-    // Require structured ACK-tracked packet format: [cmdId (0x01..0x20), seqId, ...payload]
-    if (length < 2 || data[0] < 0x01 || data[0] > 0x20) {
+    // Require structured ACK-tracked packet format: [cmdId (0x01..0x30), seqId, ...payload]
+    if (length < 2 || data[0] < 0x01 || data[0] > 0x30) {
         if (Serial) Serial.println(">>> Rejected malformed or unframed packet.");
         return;
     }
@@ -233,51 +256,7 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
         return;
     }
 
-    // 3. Owner-only provisioning & revocation commands
-    if (command.equals("ADD_TRUSTED_USER")) {
-        if (!authIsOwner()) {
-            const char* err = "ERR:UNAUTHORIZED";
-            customCharacteristic.notify((const uint8_t*)err, strlen(err));
-            sendAppAck(cmdId, seqId, ACK_STATUS_AUTH_FAILED);
-            return;
-        }
-
-        AuthSlot provisioned;
-        memset(&provisioned, 0, sizeof(provisioned));
-        bool ok = authAddTrustedUser(&provisioned);
-        if (ok) {
-            sendSlotProvisioned(&provisioned);
-        } else {
-            const char* err = "ERR:NO_FREE_SLOT";
-            customCharacteristic.notify((const uint8_t*)err, strlen(err));
-        }
-        memset(&provisioned, 0, sizeof(provisioned));
-        sendAppAck(cmdId, seqId, ok ? ACK_STATUS_SUCCESS : ACK_STATUS_FAILED);
-        return;
-    }
-
-    if (command.startsWith("REVOKE_SLOT:")) {
-        if (!authIsOwner()) {
-            const char* err = "ERR:UNAUTHORIZED";
-            customCharacteristic.notify((const uint8_t*)err, strlen(err));
-            sendAppAck(cmdId, seqId, ACK_STATUS_AUTH_FAILED);
-            return;
-        }
-
-        int slotId = command.substring(12).toInt();
-        bool ok = (slotId > 0 && slotId <= MAX_AUTH_SLOTS && authRevokeSlot((uint8_t)slotId));
-        if (ok) {
-            String resp = "SLOT_REVOKED:" + String(slotId);
-            customCharacteristic.notify((const uint8_t*)resp.c_str(), resp.length());
-        } else {
-            const char* err = "ERR:SLOT_NOT_FOUND";
-            customCharacteristic.notify((const uint8_t*)err, strlen(err));
-        }
-        sendAppAck(cmdId, seqId, ok ? ACK_STATUS_SUCCESS : ACK_STATUS_FAILED);
-        return;
-    }
-
-    // 4. Gate all control/query/config commands strictly behind authentication
+    // 3. Gate all authenticated/owner commands behind authentication
     if (!authIsAuthenticated()) {
         if (Serial) Serial.println(">>> Rejected unauthenticated command.");
         const char* err = "ERR:UNAUTHENTICATED";
@@ -293,6 +272,7 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
     }
 
     bool executionSuccess = true;
+    uint8_t ackStatus = ACK_STATUS_SUCCESS;
 
     switch (cmdId) {
         case 0x01: // UNLOCK
@@ -368,13 +348,78 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
             }
             break;
 
+        case CMD_ADD_TRUSTED_USER: // 0x21
+            if (!authIsOwner()) {
+                const char* err = "ERR:UNAUTHORIZED";
+                customCharacteristic.notify((const uint8_t*)err, strlen(err));
+                executionSuccess = false;
+                ackStatus = ACK_STATUS_AUTH_FAILED;
+            } else {
+                AuthSlot provisioned;
+                memset(&provisioned, 0, sizeof(provisioned));
+                bool ok = authAddTrustedUser(&provisioned);
+                if (ok) {
+                    sendSlotProvisioned(&provisioned);
+                } else {
+                    const char* err = "ERR:NO_FREE_SLOT";
+                    customCharacteristic.notify((const uint8_t*)err, strlen(err));
+                    executionSuccess = false;
+                    ackStatus = (authCountActiveSlots() >= MAX_AUTH_SLOTS)
+                                ? ACK_STATUS_SLOTS_FULL
+                                : ACK_STATUS_FAILED;
+                }
+                memset(&provisioned, 0, sizeof(provisioned));
+            }
+            break;
+
+        case CMD_REVOKE_SLOT: // 0x22
+            if (!authIsOwner()) {
+                const char* err = "ERR:UNAUTHORIZED";
+                customCharacteristic.notify((const uint8_t*)err, strlen(err));
+                executionSuccess = false;
+                ackStatus = ACK_STATUS_AUTH_FAILED;
+            } else {
+                uint8_t slotId = 0;
+                if (length >= 3) {
+                    slotId = (data[2] >= '1' && data[2] <= MAX_AUTH_SLOTS) ? (uint8_t)(data[2] - '0') : data[2];
+                }
+                if (Serial) {
+                    Serial.print(">>> Revoke request len="); Serial.print(length);
+                    Serial.print(" slotId="); Serial.println(slotId);
+                }
+                bool ok = (slotId > 0 && slotId <= MAX_AUTH_SLOTS && authRevokeSlot(slotId));
+                if (ok) {
+                    String resp = "SLOT_REVOKED:" + String(slotId);
+                    customCharacteristic.notify((const uint8_t*)resp.c_str(), resp.length());
+                } else {
+                    const char* err = "ERR:SLOT_NOT_FOUND";
+                    customCharacteristic.notify((const uint8_t*)err, strlen(err));
+                    executionSuccess = false;
+                }
+            }
+            break;
+
+        case CMD_GET_ALL_SLOTS: // 0x23
+            if (!authIsOwner()) {
+                const char* err = "ERR:UNAUTHORIZED";
+                customCharacteristic.notify((const uint8_t*)err, strlen(err));
+                executionSuccess = false;
+                ackStatus = ACK_STATUS_AUTH_FAILED;
+            } else {
+                sendAllSlots();
+            }
+            break;
+
         default:
             executionSuccess = false;
             break;
     }
 
     if (cmdId != 0x14 && cmdId != 0x16) {
-        sendAppAck(cmdId, seqId, executionSuccess ? ACK_STATUS_SUCCESS : ACK_STATUS_FAILED);
+        if (!executionSuccess && ackStatus == ACK_STATUS_SUCCESS) {
+            ackStatus = ACK_STATUS_FAILED;
+        }
+        sendAppAck(cmdId, seqId, ackStatus);
     }
 }
 

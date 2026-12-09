@@ -12,6 +12,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.model.ActionResultPayload;
 import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
 import in.kvapps.wirelessstart.wear.pubsub.NearbyVehicleEventBus;
 import in.kvapps.wirelessstart.wear.util.ActionUtil;
@@ -46,7 +47,7 @@ public class NearbyVehicleActivity extends Activity {
     private final NearbyVehicleEventBus.NearbyVehicleCallbackListener nearbyListener =
             new NearbyVehicleEventBus.NearbyVehicleCallbackListener() {
                 @Override
-                public void onStopPulseEffect(@NonNull VehicleNearbyPayload payload) {
+                public void onStopPulseEffect(@NonNull ActionResultPayload payload) {
                     handleActionResponse(payload);
                 }
 
@@ -171,19 +172,19 @@ public class NearbyVehicleActivity extends Activity {
 
     // --- Vehicle Event Handlers ---
 
-    private void handleActionResponse(@NonNull VehicleNearbyPayload payload) {
-        if (isFinished || payload.getActionResult() == null) {
+    private void handleActionResponse(@NonNull ActionResultPayload payload) {
+        if (isFinished) {
             return;
         }
 
         if (pulsingGlowView != null) {
-            String displayName = resolveDisplayName(payload.getVehicleName());
-            String parsedCommand = extractCommandLabel(payload.getActionResult());
+            String displayName = resolveDisplayName(payload.vehicleName());
+            String parsedCommand = extractCommandLabel(payload.command());
             pulsingGlowView.setPerimeterText(displayName);
             pulsingGlowView.setCommandPerimeterText(parsedCommand);
         }
 
-        finishWithFadeOut(resolveActionSuccess(payload));
+        finishWithFadeOut(resolveActionSuccess(payload.status()));
     }
 
     private void handleEnteredNearby(@NonNull VehicleNearbyPayload payload) {
@@ -292,9 +293,8 @@ public class NearbyVehicleActivity extends Activity {
 
     // --- Formatting Helpers ---
 
-    private boolean resolveActionSuccess(@NonNull VehicleNearbyPayload payload) {
-        VehicleNearbyPayload.ActionResult result = payload.getActionResult();
-        return result != null && Constants.COMMAND_SUCCESS.equals(result.getStatus());
+    private boolean resolveActionSuccess(@NonNull String status) {
+        return Constants.COMMAND_SUCCESS.equals(status);
     }
 
     @NonNull
@@ -306,11 +306,11 @@ public class NearbyVehicleActivity extends Activity {
     }
 
     @NonNull
-    private String extractCommandLabel(@Nullable VehicleNearbyPayload.ActionResult actionResult) {
-        if (actionResult == null || actionResult.getCommand() == null) {
+    private String extractCommandLabel(@Nullable String command) {
+        if (command == null) {
             return "";
         }
-        String trimmed = actionResult.getCommand().trim();
+        String trimmed = command.trim();
         if (trimmed.isEmpty()) {
             return "";
         }

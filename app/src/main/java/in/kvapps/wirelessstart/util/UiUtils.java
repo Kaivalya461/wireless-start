@@ -1,15 +1,55 @@
 package in.kvapps.wirelessstart.util;
 
+import android.content.Context;
+import android.graphics.drawable.Drawable;
 import android.view.View;
+import android.widget.TextView;
+
+import androidx.annotation.ColorRes;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.ColorUtils;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
+import in.kvapps.wirelessstart.R;
+import in.kvapps.wirelessstart.enums.AuthRole;
+
 public class UiUtils {
     public static void setButtonState(View button, boolean isEnabled, float alpha) {
         button.setEnabled(isEnabled);
         button.setAlpha(alpha);
+    }
+
+    @ColorRes
+    public static int getRoleTextColorRes(@Nullable AuthRole role) {
+        if (role == AuthRole.OWNER) {
+            return R.color.soft_gold;
+        } else if (role == AuthRole.TRUSTED) {
+            return R.color.success;
+        } else if (role == AuthRole.REVOKED) {
+            return R.color.soft_red;
+        } else {
+            return R.color.text_secondary;
+        }
+    }
+
+    public static int getRoleBadgeAlpha(@Nullable AuthRole role) {
+        return role == AuthRole.OWNER ? 0x26 : 0x22;
+    }
+
+    public static void applyRoleBadgeStyle(@NonNull TextView badgeView, @Nullable AuthRole role) {
+        Context context = badgeView.getContext();
+        int color = ContextCompat.getColor(context, getRoleTextColorRes(role));
+        badgeView.setTextColor(color);
+
+        Drawable background = badgeView.getBackground();
+        if (background != null) {
+            background.mutate().setTint(ColorUtils.setAlphaComponent(color, getRoleBadgeAlpha(role)));
+        }
     }
 
     public static String formatRelativeTimeLastSeen(long timestamp) {

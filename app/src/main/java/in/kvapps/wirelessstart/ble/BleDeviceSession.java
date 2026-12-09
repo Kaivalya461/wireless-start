@@ -8,10 +8,14 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import in.kvapps.wirelessstart.enums.AckStatus;
 import in.kvapps.wirelessstart.enums.BleAuthPacket;
 import in.kvapps.wirelessstart.enums.BleCommand;
 import in.kvapps.wirelessstart.shared.Constants;
@@ -31,16 +35,12 @@ public class BleDeviceSession {
     private final Handler rssiHandler = new Handler(Looper.getMainLooper());
     private Runnable rssiRunnable;
 
-    private static class PendingAck {
-        final Runnable onSuccess;
-        final Runnable onFailure;
-        final Runnable timeoutRunnable;
+    public interface AckStatusCallback {
+        void onSuccess(AckStatus ackStatus);
+        void onFailure(AckStatus ackStatus);
+    }
 
-        PendingAck(Runnable onSuccess, Runnable onFailure, Runnable timeoutRunnable) {
-            this.onSuccess = onSuccess;
-            this.onFailure = onFailure;
-            this.timeoutRunnable = timeoutRunnable;
-        }
+    private record PendingAck(AckStatusCallback callback, Runnable timeoutRunnable) {
     }
 
     // Updated constructor accepting supportsAck flag
@@ -64,40 +64,69 @@ public class BleDeviceSession {
         return gatt != null && commandCharacteristic != null;
     }
 
-    public void sendCommand(byte commandId, byte[] payloadData, Runnable onSuccess, Runnable onFailure) {
+    public AckStatusCallback createAckCallback(@Nullable String label,
+                                               @Nullable Runnable onSuccess,
+                                               @Nullable Runnable onFailure) {
+        return new AckStatusCallback() {
+            @Override
+            public void onSuccess(AckStatus ackStatus) {
+                if (label != null) {
+                    Log.d(TAG, label + " command ACKed on " + macAddress);
+                }
+                safeRun(onSuccess);
+            }
+
+            @Override
+            public void onFailure(AckStatus ackStatus) {
+                if (ackStatus == AckStatus.SLOTS_FULL) {
+                    String prefix = label != null ? label + " " : "";
+                    Log.w(TAG, prefix + "failed: slots full (0x83) on " + macAddress);
+                } else if (label != null) {
+                    Log.e(TAG, label + " failed/timed out (response code "
+                            + ackStatus.getCode() + ") on " + macAddress);
+                }
+                safeRun(onFailure);
+            }
+        };
+    }
+
+    public void sendCommandWithStatus(byte commandId, byte[] payloadData, AckStatusCallback callback) {
         if (!isConnected()) {
-            safeRun(onFailure);
+            safeFailure(callback);
             return;
         }
 
         if (supportsAck) {
-            sendAckTrackedCommand(commandId, payloadData, onSuccess, onFailure);
+            sendAckTrackedCommand(commandId, payloadData, callback);
         } else {
-            sendLegacyCommand(commandId, payloadData, onSuccess, onFailure);
+            sendLegacyCommand(commandId, payloadData, callback);
         }
     }
 
-    private void sendAckTrackedCommand(byte commandId, byte[] payloadData, Runnable onSuccess, Runnable onFailure) {
-        int seqId = sequenceCounter.incrementAndGet() & 0xFF;
+    private void sendAckTrackedCommand(byte commandId, byte[] payloadData, AckStatusCallback callback) {
+        int rawSeq = sequenceCounter.incrementAndGet() & 0xFF;
+        int seqId = (rawSeq == 0) ? (sequenceCounter.incrementAndGet() & 0xFF) : rawSeq;
+        if (seqId == 0) seqId = 1;
+
         byte[] finalPayload = buildAckPayload(commandId, seqId, payloadData);
 
-        registerPendingAck(seqId, onSuccess, onFailure);
+        registerPendingAck(seqId, callback);
 
         boolean success = writePayloadToGatt(finalPayload);
         if (!success) {
             cancelPendingAck(seqId);
-            safeRun(onFailure);
+            safeFailure(callback);
         }
     }
 
-    private void sendLegacyCommand(byte commandId, byte[] payloadData, Runnable onSuccess, Runnable onFailure) {
+    private void sendLegacyCommand(byte commandId, byte[] payloadData, AckStatusCallback callback) {
         byte[] finalPayload = buildLegacyPayload(commandId, payloadData);
         boolean success = writePayloadToGatt(finalPayload);
 
         if (success) {
-            safeRun(onSuccess);
+            if (callback != null) callback.onSuccess(AckStatus.SUCCESS);
         } else {
-            safeRun(onFailure);
+            safeFailure(callback);
         }
     }
 
@@ -119,14 +148,14 @@ public class BleDeviceSession {
         return new byte[]{commandId};
     }
 
-    private void registerPendingAck(int seqId, Runnable onSuccess, Runnable onFailure) {
+    private void registerPendingAck(int seqId, AckStatusCallback callback) {
         Runnable timeoutRunnable = () -> {
             pendingAcks.remove(seqId);
             Log.w(TAG, "Command ACK timeout for seqId: " + seqId + " on device " + macAddress);
-            safeRun(onFailure);
+            safeFailure(callback);
         };
 
-        pendingAcks.put(seqId, new PendingAck(onSuccess, onFailure, timeoutRunnable));
+        pendingAcks.put(seqId, new PendingAck(callback, timeoutRunnable));
         timeoutHandler.postDelayed(timeoutRunnable, 2000); // 2-second timeout
     }
 
@@ -155,6 +184,12 @@ public class BleDeviceSession {
         }
     }
 
+    private void safeFailure(AckStatusCallback callback) {
+        if (callback != null) {
+            callback.onFailure(AckStatus.FAILED);
+        }
+    }
+
     private void cancelPendingAck(int seqId) {
         PendingAck ack = pendingAcks.remove(seqId);
         if (ack != null) {
@@ -173,10 +208,15 @@ public class BleDeviceSession {
         if (pendingAck != null) {
             timeoutHandler.removeCallbacks(pendingAck.timeoutRunnable);
 
-            if (status == BleCommand.STATUS_SUCCESS) {
-                if (pendingAck.onSuccess != null) pendingAck.onSuccess.run();
+            AckStatus ackStatus = AckStatus.fromCode(data[2]);
+            if (ackStatus == AckStatus.SUCCESS) {
+                if (pendingAck.callback != null) pendingAck.callback.onSuccess(AckStatus.SUCCESS);
             } else {
-                if (pendingAck.onFailure != null) pendingAck.onFailure.run();
+                if (ackStatus == AckStatus.SLOTS_FULL) {
+                    Log.w(TAG, "Cmd 0x" + Integer.toHexString(cmdId)
+                            + " rejected: " + ackStatus.getReason() + " on " + macAddress);
+                }
+                if (pendingAck.callback != null) pendingAck.callback.onFailure(ackStatus);
             }
         }
     }
@@ -184,9 +224,10 @@ public class BleDeviceSession {
     // Force-sync telemetry state to ESP32 using structured ACK tracking
     public void syncTelemetryState(boolean isEnabled) {
         String command = isEnabled ? "TELEMETRY:ON" : "TELEMETRY:OFF";
-        sendCommand(BleCommand.TELEMETRY_STATE.getCommandId(), command.getBytes(),
-                () -> Log.d(TAG, "Telemetry sync transmitted & ACKed on " + macAddress),
-                () -> Log.e(TAG, "Telemetry sync failed/timed out on " + macAddress)
+        sendCommandWithStatus(
+                BleCommand.TELEMETRY_STATE.getCommandId(),
+                command.getBytes(),
+                createAckCallback("Telemetry sync", null, null)
         );
     }
 
@@ -194,15 +235,16 @@ public class BleDeviceSession {
     public void sendAutoTimeSync() {
         long currentEpochSeconds = System.currentTimeMillis() / 1000;
         String syncCommand = "TIME:" + currentEpochSeconds;
-        sendCommand(BleCommand.TIME_SYNC.getCommandId(), syncCommand.getBytes(), null, null);
+        sendCommandWithStatus(BleCommand.TIME_SYNC.getCommandId(), syncCommand.getBytes(), null);
     }
 
     // Send Fail-Safe state
     public void syncFailSafeState(boolean isEnabled) {
         String command = isEnabled ? "FAILSAFE:ON" : "FAILSAFE:OFF";
-        sendCommand(BleCommand.FAILSAFE_STATE.getCommandId(), command.getBytes(),
-                () -> Log.d(TAG, "syncFailSafeState transmitted & ACKed on " + macAddress),
-                () -> Log.e(TAG, "Failed syncFailSafeState to " + macAddress)
+        sendCommandWithStatus(
+                BleCommand.FAILSAFE_STATE.getCommandId(),
+                command.getBytes(),
+                createAckCallback("syncFailSafeState", null, null)
         );
     }
 
@@ -215,26 +257,29 @@ public class BleDeviceSession {
         epochBytes[2] = (byte) (epochInt >> 8);
         epochBytes[3] = (byte) (epochInt);
 
-        sendCommand(BleCommand.SCHEDULED_RUN.getCommandId(), epochBytes,
-                () -> Log.d(TAG, "Scheduled Epoch transmitted & ACKed on " + macAddress),
-                () -> Log.e(TAG, "Failed to transmit Scheduled Epoch to " + macAddress)
+        sendCommandWithStatus(
+                BleCommand.SCHEDULED_RUN.getCommandId(),
+                epochBytes,
+                createAckCallback("Scheduled Epoch", null, null)
         );
     }
 
     public void requestScheduleFromEsp32() {
-        // Send command ID 0x13 with null payload to avoid ATT MTU character truncation
-        sendCommand(BleCommand.GET_SCHEDULE.getCommandId(), "GET_ENG_SCH".getBytes(), () -> {
-            Log.d(TAG, "Requested active schedule acknowledged by " + macAddress);
-        }, null);
+        sendCommandWithStatus(
+                BleCommand.GET_SCHEDULE.getCommandId(),
+                "GET_ENG_SCH".getBytes(),
+                createAckCallback("GET_ENG_SCH", null, null)
+        );
     }
 
     /**
      * Request the current persistent configuration from the esp32/nRF52 device.
      */
     public void requestVehicleConfig() {
-        sendCommand(BleCommand.GET_CONFIG.getCommandId(), "GET_CONFIG".getBytes(),
-                () -> Log.d(TAG, "GET_CONFIG command ACKed."),
-                () -> Log.e(TAG, "GET_CONFIG command failed/timed out.")
+        sendCommandWithStatus(
+                BleCommand.GET_CONFIG.getCommandId(),
+                "GET_CONFIG".getBytes(),
+                createAckCallback("GET_CONFIG", null, null)
         );
     }
 
@@ -242,15 +287,24 @@ public class BleDeviceSession {
      * Request the current power state from the hardware device.
      */
     public void requestPowerState(Runnable onSuccess, Runnable onFailure) {
-        sendCommand(BleCommand.GET_PWR_STATE.getCommandId(), "GET_PWR_STATE".getBytes(),
-                () -> {
-                    Log.d(TAG, "GET_POWER_STATE command ACKed on " + macAddress);
-                    if (onSuccess != null) onSuccess.run();
-                },
-                () -> {
-                    Log.e(TAG, "GET_POWER_STATE command failed/timed out on " + macAddress);
-                    if (onFailure != null) onFailure.run();
-                }
+        sendCommandWithStatus(
+                BleCommand.GET_PWR_STATE.getCommandId(),
+                "GET_PWR_STATE".getBytes(),
+                createAckCallback("GET_POWER_STATE", onSuccess, onFailure)
+        );
+    }
+
+    /**
+     * Send security commands (e.g., ADD_TRUSTED_USER, REVOKE_SLOT, GET_ALL_SLOTS)
+     * with optional payload and detailed ACK role codes.
+     */
+    public void sendSecurityCommand(@NonNull BleCommand bleCommand,
+                                    @Nullable byte[] payload,
+                                    AckStatusCallback ackStatusCallback) {
+        sendCommandWithStatus(
+                bleCommand.getCommandId(),
+                payload,
+                ackStatusCallback
         );
     }
 
@@ -268,15 +322,18 @@ public class BleDeviceSession {
         return writePayloadToGatt(payload);
     }
 
-    public void sendTextCommand(String commandText, Runnable onSuccess, Runnable onFailure) {
+    public void sendTextCommand(String commandText, AckStatusCallback ackStatusCallback) {
         if (commandText == null || commandText.isEmpty()) {
-            if (onFailure != null) onFailure.run();
             return;
         }
 
         // Resolve string to enum, then grab its byte ID
         BleCommand command = BleCommand.resolve(commandText);
-        sendCommand(command.getCommandId(), commandText.getBytes(), onSuccess, onFailure);
+        sendCommandWithStatus(
+                command.getCommandId(),
+                commandText.getBytes(),
+                ackStatusCallback
+        );
     }
 
     public void startRssiPolling() {

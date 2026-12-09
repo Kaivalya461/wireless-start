@@ -130,4 +130,101 @@ public class DatabaseMigrations {
             db.execSQL("ALTER TABLE `vehicles` ADD COLUMN `initial_config_complete` INTEGER NOT NULL DEFAULT 0");
         }
     };
+
+    public static final Migration MIGRATION_12_13 = new Migration(12, 13) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `vehicle_access_new` (" +
+                            "`vehicleId` TEXT NOT NULL, " +
+                            "`userEmail` TEXT NOT NULL, " +
+                            "`subtitle` TEXT, " +
+                            "`slotId` INTEGER NOT NULL, " +
+                            "`status` TEXT, " +
+                            "`hmacSecret` TEXT, " +
+                            "`updatedAt` INTEGER NOT NULL, " +
+                            "PRIMARY KEY(`vehicleId`, `userEmail`), " +
+                            "FOREIGN KEY(`vehicleId`) REFERENCES `vehicles`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE, " +
+                            "FOREIGN KEY(`userEmail`) REFERENCES `account_access`(`email`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+            );
+
+            db.execSQL(
+                    "INSERT OR IGNORE INTO `vehicle_access_new` " +
+                            "(`vehicleId`, `userEmail`, `subtitle`, `slotId`, `status`, `hmacSecret`, `updatedAt`) " +
+                            "SELECT va.`vehicleId`, va.`ownerEmail`, va.`subtitle`, va.`slotId`, va.`status`, va.`hmacSecret`, va.`updatedAt` " +
+                            "FROM `vehicle_access` va " +
+                            "INNER JOIN `vehicles` v ON va.`vehicleId` = v.`id` " +
+                            "INNER JOIN `account_access` a ON va.`ownerEmail` = a.`email`"
+            );
+
+            db.execSQL("DROP TABLE `vehicle_access`");
+            db.execSQL("ALTER TABLE `vehicle_access_new` RENAME TO `vehicle_access`");
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_vehicle_access_vehicleId` ON `vehicle_access` (`vehicleId`)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_vehicle_access_userEmail` ON `vehicle_access` (`userEmail`)");
+        }
+    };
+
+    public static final Migration MIGRATION_13_14 = new Migration(13, 14) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `trusted_invites` (" +
+                            "`inviteId` TEXT NOT NULL, " +
+                            "`vehicleId` TEXT NOT NULL, " +
+                            "`macAddress` TEXT NOT NULL, " +
+                            "`vehicleName` TEXT NOT NULL, " +
+                            "`ownerUid` TEXT NOT NULL, " +
+                            "`ownerEmail` TEXT NOT NULL, " +
+                            "`friendEmail` TEXT NOT NULL, " +
+                            "`slotId` INTEGER NOT NULL, " +
+                            "`secretHex` TEXT NOT NULL, " +
+                            "`status` TEXT NOT NULL, " +
+                            "PRIMARY KEY(`inviteId`))"
+            );
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_trusted_invites_vehicleId` ON `trusted_invites` (`vehicleId`)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_trusted_invites_status` ON `trusted_invites` (`status`)");
+        }
+    };
+
+    public static final Migration MIGRATION_14_15 = new Migration(14, 15) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            db.execSQL("DROP INDEX IF EXISTS `index_trusted_invites_status`");
+            db.execSQL("DROP INDEX IF EXISTS `index_trusted_invites_vehicleId`");
+
+            db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `trusted_invites_new` (" +
+                            "`inviteId` TEXT NOT NULL, " +
+                            "`vehicleId` TEXT NOT NULL, " +
+                            "`macAddress` TEXT NOT NULL, " +
+                            "`vehicleName` TEXT NOT NULL, " +
+                            "`ownerUid` TEXT NOT NULL, " +
+                            "`ownerEmail` TEXT NOT NULL, " +
+                            "`friendEmail` TEXT NOT NULL, " +
+                            "`slotId` INTEGER NOT NULL, " +
+                            "`secretHex` TEXT NOT NULL, " +
+                            "`status` TEXT NOT NULL, " +
+                            "`role` TEXT NOT NULL, " +
+                            "PRIMARY KEY(`inviteId`))"
+            );
+
+            db.execSQL(
+                    "INSERT INTO `trusted_invites_new` (" +
+                            "`inviteId`, `vehicleId`, `macAddress`, `vehicleName`, " +
+                            "`ownerUid`, `ownerEmail`, `friendEmail`, `slotId`, " +
+                            "`secretHex`, `status`, `role`) " +
+                            "SELECT " +
+                            "`inviteId`, `vehicleId`, `macAddress`, `vehicleName`, " +
+                            "`ownerUid`, `ownerEmail`, `friendEmail`, `slotId`, " +
+                            "`secretHex`, `status`, 'UNKNOWN' " +
+                            "FROM `trusted_invites`"
+            );
+
+            db.execSQL("DROP TABLE `trusted_invites`");
+            db.execSQL("ALTER TABLE `trusted_invites_new` RENAME TO `trusted_invites`");
+
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_trusted_invites_vehicleId` ON `trusted_invites` (`vehicleId`)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_trusted_invites_role` ON `trusted_invites` (`role`)");
+        }
+    };
 }

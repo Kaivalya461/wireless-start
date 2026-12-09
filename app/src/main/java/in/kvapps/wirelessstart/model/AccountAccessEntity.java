@@ -12,13 +12,12 @@ public class AccountAccessEntity {
     private String email;
 
     private String displayName;
-    private String role; // OWNER, TRUSTED, REVOKED
+    private String role; // OWNER only for the first sign-in time. null for rest of the entries.
     private long updatedAt;
 
-    public AccountAccessEntity(@NonNull String email, String displayName, String role, long updatedAt) {
+    public AccountAccessEntity(@NonNull String email, String displayName, long updatedAt) {
         this.email = email;
         this.displayName = displayName;
-        this.role = role;
         this.updatedAt = updatedAt;
     }
 

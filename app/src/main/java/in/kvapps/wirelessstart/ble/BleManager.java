@@ -36,7 +36,6 @@ import javax.inject.Singleton;
 
 import dagger.hilt.android.qualifiers.ApplicationContext;
 import in.kvapps.wirelessstart.ble.security.BleAuthCoordinator;
-import in.kvapps.wirelessstart.ble.security.TrustedUserStore;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.enums.ConnectionState;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
@@ -79,7 +78,6 @@ public class BleManager {
     @Inject
     public BleManager(@ApplicationContext Context context,
                       PreferenceManager preferenceManager,
-                      TrustedUserStore trustedUserStore,
                       VehicleRepository vehicleRepository,
                       VehicleDistanceManager vehicleDistanceManager,
                       BleAuthCoordinator authCoordinator) {
@@ -137,7 +135,6 @@ public class BleManager {
     public void disconnect(String macAddress) {
         vehicleDistanceManager.removeVehicle(macAddress);
         connectingMacs.remove(macAddress);
-        authCoordinator.cancelFallback(macAddress);
 
         BleDeviceSession session = activeSessions.remove(macAddress);
         if (session != null && session.getGatt() != null) {
@@ -162,7 +159,6 @@ public class BleManager {
 
     public void release() {
         mainHandler.removeCallbacksAndMessages(null);
-        authCoordinator.clearAll();
         bleScanManager.stopScan();
         unregisterBluetoothStateReceiver();
         disconnectAll();
@@ -232,7 +228,7 @@ public class BleManager {
 
         bleScanManager.stopScan();
         bleExecutor.execute(() -> {
-            List<String> targetMacs = vehicleRepository.getAllTargetMacAddresses();
+            List<String> targetMacs = vehicleRepository.getAllActiveTargetMacAddresses();
             mainHandler.post(() -> {
                 for (String mac : targetMacs) {
                     if (!isConnected(mac)) {
@@ -250,7 +246,7 @@ public class BleManager {
         }
 
         bleExecutor.execute(() -> {
-            List<String> allTargets = vehicleRepository.getAllTargetMacAddresses();
+            List<String> allTargets = vehicleRepository.getAllActiveTargetMacAddresses();
             boolean allConnected = allTargets.stream().allMatch(this::isConnected);
 
             mainHandler.post(() -> {

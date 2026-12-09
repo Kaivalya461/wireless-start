@@ -25,7 +25,7 @@
 
     <application
         android:name=".MyApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
@@ -74,6 +74,10 @@
             android:name=".AccountAccessActivity"
             android:exported="false"
             android:theme="@style/Theme.WirelessStart" />
+
+        <activity
+            android:name=".VehicleSlotAccessActivity"
+            android:exported="false" />
 
         <!-- Background service to catch Watch commands even if phone screen is locked -->
         <service android:name=".WearMessageListenerService" android:exported="true">

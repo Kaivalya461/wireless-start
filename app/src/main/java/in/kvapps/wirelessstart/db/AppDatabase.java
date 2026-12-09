@@ -8,11 +8,13 @@ import androidx.room.RoomDatabase;
 
 import in.kvapps.wirelessstart.dao.AccountAccessDao;
 import in.kvapps.wirelessstart.dao.CommandLogDao;
+import in.kvapps.wirelessstart.dao.TrustedInviteDao;
 import in.kvapps.wirelessstart.dao.VehicleAccessDao;
 import in.kvapps.wirelessstart.dao.VehicleDao;
 import in.kvapps.wirelessstart.dao.VehicleSettingsDao;
 import in.kvapps.wirelessstart.model.AccountAccessEntity;
 import in.kvapps.wirelessstart.model.CommandLogEntity;
+import in.kvapps.wirelessstart.model.TrustedInviteEntity;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleAccessEntity;
 import in.kvapps.wirelessstart.model.VehicleSettings;
@@ -23,9 +25,10 @@ import in.kvapps.wirelessstart.model.VehicleSettings;
                 VehicleSettings.class,
                 CommandLogEntity.class,
                 AccountAccessEntity.class,
-                VehicleAccessEntity.class
+                VehicleAccessEntity.class,
+                TrustedInviteEntity.class
         },
-        version = 12,
+        version = 15,
         exportSchema = false
 )
 public abstract class AppDatabase extends RoomDatabase {
@@ -34,6 +37,7 @@ public abstract class AppDatabase extends RoomDatabase {
     public abstract CommandLogDao commandLogDao();
     public abstract AccountAccessDao accountAccessDao();
     public abstract VehicleAccessDao vehicleAccessDao();
+    public abstract TrustedInviteDao trustedInviteDao();
 
     private static volatile AppDatabase INSTANCE;
 
@@ -57,7 +61,10 @@ public abstract class AppDatabase extends RoomDatabase {
                                     DatabaseMigrations.MIGRATION_8_9,
                                     DatabaseMigrations.MIGRATION_9_10,
                                     DatabaseMigrations.MIGRATION_10_11,
-                                    DatabaseMigrations.MIGRATION_11_12
+                                    DatabaseMigrations.MIGRATION_11_12,
+                                    DatabaseMigrations.MIGRATION_12_13,
+                                    DatabaseMigrations.MIGRATION_13_14,
+                                    DatabaseMigrations.MIGRATION_14_15
                             )
                             .build();
                 }

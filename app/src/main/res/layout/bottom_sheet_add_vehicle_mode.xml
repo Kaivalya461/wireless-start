@@ -93,10 +93,10 @@
             android:layout_height="match_parent"
             android:layout_marginStart="6dp"
             android:layout_weight="1"
-            android:alpha="0.45"
-            android:clickable="false"
-            android:enabled="false"
-            android:focusable="false"
+            android:alpha="1.0"
+            android:clickable="true"
+            android:focusable="true"
+            android:foreground="?attr/selectableItemBackground"
             app:cardBackgroundColor="@color/dark_card"
             app:cardCornerRadius="16dp"
             app:cardElevation="0dp"
@@ -125,7 +125,7 @@
                     android:layout_marginTop="6dp"
                     android:enabled="false"
                     android:lineSpacingExtra="2dp"
-                    android:text="Share access with a friend (coming soon)."
+                    android:text="Share access with a friend."
                     android:textColor="@color/text_tertiary"
                     android:textSize="12sp" />
             </LinearLayout>

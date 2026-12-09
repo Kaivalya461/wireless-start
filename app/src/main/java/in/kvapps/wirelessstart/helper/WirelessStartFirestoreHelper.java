@@ -1,6 +1,5 @@
 package in.kvapps.wirelessstart.helper;
 
-import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -22,8 +21,7 @@ import java.util.Map;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
-import in.kvapps.wirelessstart.MyApplication;
-import in.kvapps.wirelessstart.enums.AccessStatus;
+import in.kvapps.wirelessstart.enums.AuthRole;
 import in.kvapps.wirelessstart.model.OwnerProfile;
 import in.kvapps.wirelessstart.network.OtpAuthClient;
 
@@ -132,8 +130,8 @@ public class WirelessStartFirestoreHelper {
         newUser.put("uid", uid);
         newUser.put("email", email);
         newUser.put("displayName", fallbackName);
-        newUser.put("role", AccessStatus.OWNER.name());
-        newUser.put("status", "ACTIVE");
+        newUser.put("role", AuthRole.OWNER.name());
+        newUser.put("role", "ACTIVE");
         newUser.put("createdAt", System.currentTimeMillis());
 
         return firestore.collection(COLLECTION_USERS)
@@ -150,7 +148,7 @@ public class WirelessStartFirestoreHelper {
         otpAuthClient.shutdown();
     }
 
-    private String deriveNameFromEmail(@NonNull String email) {
+    public static String deriveNameFromEmail(@NonNull String email) {
         int atIndex = email.indexOf('@');
         String prefix = atIndex > 0 ? email.substring(0, atIndex) : email;
         if (prefix.isEmpty()) return "Owner";

@@ -1,23 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Base application theme using MainActivity's exact palette -->
-    <style name="Base.Theme.WirelessStart" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Status Bar -->
-        <item name="android:statusBarColor">#121212</item>
+    <style name="Base.Theme.WirelessStart" parent="Theme.Material3.Dark.NoActionBar">
+        <!-- Status & Navigation Bars -->
+        <item name="android:statusBarColor">@color/dark_background</item>
+        <item name="android:navigationBarColor">@color/dark_background</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowBackground">@color/dark_background</item>
 
-        <!-- Map Material 3 components to your exact MainActivity colors -->
-        <item name="colorSurface">@color/dark_background</item>
-        <item name="colorSurfaceContainer">@color/dark_card</item>
-        <item name="colorOutline">@color/dark_stroke</item>
-        <item name="colorOutlineVariant">@color/dark_stroke</item>
+        <!-- Primary Roles (#4A90E2) -->
+        <item name="colorPrimary">@color/accent_blue</item>
+        <item name="colorOnPrimary">@color/white</item>
+        <item name="colorPrimaryContainer">@color/badge_owner_bg</item>
+        <item name="colorOnPrimaryContainer">@color/soft_blue</item>
 
-        <!-- Typography Color Mappings -->
+        <!-- Secondary Roles (replaces M3 purple on switches, chips, tonal fills) -->
+        <item name="colorSecondary">@color/status_nearby</item>
+        <item name="colorOnSecondary">@color/black</item>
+        <item name="colorSecondaryContainer">@color/dark_card</item>
+        <item name="colorOnSecondaryContainer">@color/text_primary</item>
+
+        <!-- Tertiary Roles (replaces M3 mauve/purple tertiary accents) -->
+        <item name="colorTertiary">@color/status_connected</item>
+        <item name="colorOnTertiary">@color/black</item>
+        <item name="colorTertiaryContainer">@color/dark_card</item>
+        <item name="colorOnTertiaryContainer">@color/status_connected</item>
+
+        <!-- Error Roles -->
+        <item name="colorError">@color/danger_red</item>
+        <item name="colorOnError">@color/black</item>
+        <item name="colorErrorContainer">@color/danger_stroke</item>
+        <item name="colorOnErrorContainer">@color/soft_red</item>
+
+        <!-- Surface & Container Roles -->
+        <item name="android:colorBackground">@color/dark_background</item>
+        <item name="colorOnBackground">@color/text_primary</item>
+        <item name="colorSurface">@color/dark_background</item>
         <item name="colorOnSurface">@color/text_primary</item>
+        <item name="colorSurfaceVariant">@color/dark_card</item>
         <item name="colorOnSurfaceVariant">@color/text_secondary</item>
 
-        <!-- Your App's Primary Accent (#4A90E2) -->
-        <item name="colorPrimary">@color/accent_blue</item>
+        <item name="colorSurfaceContainerLowest">@color/black</item>
+        <item name="colorSurfaceContainerLow">@color/dark_background</item>
+        <item name="colorSurfaceContainer">@color/dark_card</item>
+        <item name="colorSurfaceContainerHigh">@color/dark_card</item>
+        <item name="colorSurfaceContainerHighest">@color/dark_stroke</item>
+
+        <!-- Inverse Roles (Snackbars, etc.) -->
+        <item name="colorSurfaceInverse">@color/text_primary</item>
+        <item name="colorOnSurfaceInverse">@color/dark_background</item>
+        <item name="colorPrimaryInverse">@color/accent_blue</item>
+
+        <!-- Borders & Dividers -->
+        <item name="colorOutline">@color/dark_stroke</item>
+        <item name="colorOutlineVariant">@color/dark_stroke</item>
     </style>
 
     <style name="OtpDigitBoxStyle">

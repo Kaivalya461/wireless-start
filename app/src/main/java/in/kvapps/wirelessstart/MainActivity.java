@@ -15,6 +15,7 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.PopupMenu;
+import androidx.appcompat.widget.TooltipCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -39,13 +40,17 @@ import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.db.VoltageDbHelper;
 import in.kvapps.wirelessstart.domain.DeviceProtocolHandler;
 import in.kvapps.wirelessstart.dto.CmdExecResultData;
+import in.kvapps.wirelessstart.dto.CmdRequestDto;
+import in.kvapps.wirelessstart.enums.AuthRole;
 import in.kvapps.wirelessstart.enums.CommandActionType;
 import in.kvapps.wirelessstart.enums.ConnectionState;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleWithSettings;
 import in.kvapps.wirelessstart.repository.CommandLogsRepository;
+import in.kvapps.wirelessstart.repository.VehicleAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
 import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.enums.CommandSource;
 import in.kvapps.wirelessstart.util.AppLogger;
 import in.kvapps.wirelessstart.util.FeedbackUtils;
 import in.kvapps.wirelessstart.util.PermissionUtils;
@@ -70,6 +75,7 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     @Inject VehicleDistanceManager vehicleDistanceManager;
     @Inject CommandLogsRepository commandLogRepository;
     @Inject DeviceProtocolHandler deviceProtocolHandler;
+    @Inject VehicleAccessRepository vehicleAccessRepository;
 
     // Architecture & Helpers
     private VoltageDbHelper dbHelper;
@@ -153,6 +159,7 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
         cardLogSection = findViewById(R.id.card_log_section);
         recyclerVehicles = findViewById(R.id.recycler_vehicles);
         btnProfile = findViewById(R.id.btn_profile);
+        TooltipCompat.setTooltipText(btnProfile, "Account & Vehicle Access");
 
         vehicleAdapter = new VehicleAdapter(new VehicleAdapter.VehicleActionListener() {
             @Override
@@ -249,7 +256,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
         super.onPause();
         isAppInForeground = false;
         connectionManager.unregister();
-        deviceProtocolHandler.setListener(null);
     }
 
     @Override
@@ -283,35 +289,44 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
 
     // --- Actions & Helpers ---
     private void handleStartAction(Vehicle vehicle) {
+        long actionStartedAt = System.currentTimeMillis();
         vehicleAdapter.triggerCooldown(vehicle, 2000);
 
-        bleCommandManager.sendCommand(
+        bleCommandManager.sendCommand(new CmdRequestDto(
                 vehicle.getMacAddress(),
                 CommandActionType.PRIMARY,
+                false,
                 resultPayload -> handleCommandResult(resultPayload, false),
-                false
-        );
+                actionStartedAt,
+                CommandSource.PHONE
+        ));
     }
 
     private void handleStopAction(Vehicle vehicle) {
+        long actionStartedAt = System.currentTimeMillis();
         vehicleAdapter.triggerCooldown(vehicle, 2000);
 
-        bleCommandManager.sendCommand(
+        bleCommandManager.sendCommand(new CmdRequestDto(
                 vehicle.getMacAddress(),
                 CommandActionType.SECONDARY,
+                false,
                 resultPayload -> handleCommandResult(resultPayload, false),
-                false
-        );
+                actionStartedAt,
+                CommandSource.PHONE
+        ));
     }
 
     private void handlePowerSwitchAction(Vehicle vehicle, boolean switchState) {
-        bleCommandManager.sendCommand(
+        long actionStartedAt = System.currentTimeMillis();
+
+        bleCommandManager.sendCommand(new CmdRequestDto(
                 vehicle.getMacAddress(),
                 CommandActionType.TERTIARY,
                 switchState,
                 resultPayload -> handlePowerSwitchResult(vehicle, switchState, resultPayload),
-                false
-        );
+                actionStartedAt,
+                CommandSource.PHONE
+        ));
     }
 
     private void handleCommandResult(CmdExecResultData resultPayload, boolean isWatch) {
@@ -547,6 +562,23 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
                                 break;
                             }
                         }
+                    });
+                }
+
+                @Override
+                public void onSlotReceived(String macAddress, int slotId, int role) {
+                    if (macAddress == null || isFinishing() || isDestroyed()) return;
+
+                    vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
+                        if (vehicle == null || isFinishing() || isDestroyed()) return;
+
+                        AuthRole status = AuthRole.fromCode(role);
+                        vehicleAccessRepository.updateStatusBySlotId(
+                                vehicle.getId(),
+                                slotId,
+                                status,
+                                null
+                        );
                     });
                 }
             };

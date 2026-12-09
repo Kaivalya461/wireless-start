@@ -230,7 +230,7 @@ public class EditConfigActivity extends AppCompatActivity {
             vehicleRepository.deleteVehicle(vehicle);
 
             if (vehicleAccessRepository != null && accountAccessRepository != null) {
-                AccountAccessEntity activeAccount = accountAccessRepository.getActiveAccount();
+                AccountAccessEntity activeAccount = accountAccessRepository.getOwnerAccount();
                 if (activeAccount != null) {
                     vehicleAccessRepository.deleteAccessForVehicle(activeAccount.getEmail(), vehicle.getId());
                     trustedUserStore.removeByMac(vehicle.getMacAddress());

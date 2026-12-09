@@ -13,7 +13,9 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MediatorLiveData;
 import androidx.lifecycle.MutableLiveData;
+import androidx.lifecycle.Observer;
 
 import java.util.Collections;
 import java.util.List;
@@ -22,49 +24,82 @@ import java.util.Locale;
 import javax.inject.Inject;
 
 import dagger.hilt.android.lifecycle.HiltViewModel;
-import in.kvapps.wirelessstart.AccountAccessUiState;
 import in.kvapps.wirelessstart.dto.RestoredVehicle;
-import in.kvapps.wirelessstart.enums.AccessStatus;
+import in.kvapps.wirelessstart.enums.AuthRole;
 import in.kvapps.wirelessstart.helper.VehicleOnboardingHelper;
 import in.kvapps.wirelessstart.helper.WirelessStartFirestoreHelper;
 import in.kvapps.wirelessstart.model.AccountAccessEntity;
 import in.kvapps.wirelessstart.model.OwnerProfile;
+import in.kvapps.wirelessstart.model.TrustedInviteEntity;
+import in.kvapps.wirelessstart.model.Vehicle;
+import in.kvapps.wirelessstart.model.VehicleAccessEntity;
+import in.kvapps.wirelessstart.model.VehicleAccessListItemProjection;
 import in.kvapps.wirelessstart.repository.AccountAccessRepository;
+import in.kvapps.wirelessstart.repository.TrustedInviteRepository;
 import in.kvapps.wirelessstart.repository.VehicleAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
+import in.kvapps.wirelessstart.ui.AccountAccessUiState;
+import in.kvapps.wirelessstart.ui.VehicleAccessProjectionLiveData;
 
 @HiltViewModel
 public class AccountAccessViewModel extends AndroidViewModel {
 
     private static final String TAG = "AccountAccessViewModel";
-    private static final int MAX_VEHICLES = 2;
+    private static final int MAX_VEHICLES = 7;
 
     private final AccountAccessRepository accountAccessRepository;
     private final VehicleAccessRepository vehicleAccessRepository;
+    private final TrustedInviteRepository trustedInviteRepository;
     private final VehicleRepository vehicleRepository;
     private final WirelessStartFirestoreHelper firestoreHelper;
     private final ConnectivityManager connectivityManager;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final MutableLiveData<AccountAccessUiState> uiState;
 
+    private final MediatorLiveData<List<VehicleAccessListItemProjection>> projectionMediator =
+            new MediatorLiveData<>();
+    private final Observer<List<VehicleAccessListItemProjection>> projectionObserver =
+            this::handleNewProjections;
+
     @Nullable
     private ConnectivityManager.NetworkCallback networkCallback;
+
+    @Nullable
+    private OwnerProfile currentOwner;
+    @Nullable
+    private String observedEmail;
+
+    @Nullable
+    private LiveData<List<VehicleAccessEntity>> currentAccessSource;
+    @Nullable
+    private VehicleAccessProjectionLiveData activeProjectionLiveData;
+
+    private final LiveData<List<Vehicle>> vehicleSource;
+    private final LiveData<List<TrustedInviteEntity>> inviteSource;
 
     @Inject
     public AccountAccessViewModel(
             @NonNull Application application,
             @NonNull AccountAccessRepository accountAccessRepository,
             @NonNull VehicleAccessRepository vehicleAccessRepository,
+            @NonNull TrustedInviteRepository trustedInviteRepository,
             @NonNull VehicleRepository vehicleRepository,
             @NonNull WirelessStartFirestoreHelper firestoreHelper) {
         super(application);
         this.accountAccessRepository = accountAccessRepository;
         this.vehicleAccessRepository = vehicleAccessRepository;
+        this.trustedInviteRepository = trustedInviteRepository;
         this.vehicleRepository = vehicleRepository;
         this.firestoreHelper = firestoreHelper;
         this.connectivityManager = application.getSystemService(ConnectivityManager.class);
         this.uiState = new MutableLiveData<>(AccountAccessUiState.initial(checkInternetAvailable()));
+
+        // Adjust method names to match VehicleRepository and TrustedInviteRepository if different
+        this.vehicleSource = vehicleRepository.observeAllVehicles();
+        this.inviteSource = trustedInviteRepository.observeAllInvites();
+
         registerNetworkCallback();
+        initProjectionStream(null);
         reloadAccessState();
     }
 
@@ -78,24 +113,77 @@ public class AccountAccessViewModel extends AndroidViewModel {
     }
 
     public void reloadAccessState() {
-        accountAccessRepository.getActiveAccountAsync(cached -> {
+        accountAccessRepository.getOwnerAccountAsync(cached -> {
             if (cached == null) {
-                updateState(current -> current.withData(null, Collections.emptyList()));
+                mainHandler.post(() -> {
+                    currentOwner = null;
+                    observedEmail = null;
+                    initProjectionStream(null);
+                    updateState(current -> current.withData(null, Collections.emptyList()));
+                });
                 return;
             }
 
             String ownerEmail = normalizeEmail(cached.getEmail());
-            OwnerProfile cachedOwner = new OwnerProfile(cached.getDisplayName(), ownerEmail);
+            OwnerProfile owner = new OwnerProfile(cached.getDisplayName(), ownerEmail);
 
-            if (!ownerEmail.isEmpty()) {
-                vehicleAccessRepository.getAccessItemsAsync(ownerEmail, cachedVehicles -> {
-                    Log.d(TAG, "reloadAccessState: email=" + ownerEmail
-                            + ", cachedVehiclesCount=" + cachedVehicles.size());
-                    updateState(current -> current.withData(cachedOwner, cachedVehicles));
-                });
-            } else {
-                updateState(current -> current.withData(cachedOwner, Collections.emptyList()));
+            mainHandler.post(() -> {
+                currentOwner = owner;
+                if (!ownerEmail.isEmpty()) {
+                    attachAccessSourceForEmail(ownerEmail);
+                } else {
+                    observedEmail = null;
+                    initProjectionStream(null);
+                    updateState(current -> current.withData(currentOwner, Collections.emptyList()));
+                }
+            });
+        });
+    }
+
+    public void persistVerifiedAccount(@NonNull OwnerProfile ownerProfile,
+                                       @Nullable Runnable onComplete) {
+        String normalizedEmail = normalizeEmail(ownerProfile.email());
+        OwnerProfile normalizedOwner = new OwnerProfile(ownerProfile.name(), normalizedEmail);
+
+        if (normalizedEmail.isEmpty()) {
+            mainHandler.post(() -> {
+                currentOwner = normalizedOwner;
+                observedEmail = null;
+                initProjectionStream(null);
+                updateState(current -> current.withData(currentOwner, Collections.emptyList()));
+                if (onComplete != null) onComplete.run();
+            });
+            return;
+        }
+
+        AccountAccessEntity ownerAccount = new AccountAccessEntity(
+                normalizedEmail,
+                normalizedOwner.name(),
+                System.currentTimeMillis()
+        );
+        ownerAccount.setRole(AuthRole.OWNER.name());
+
+        accountAccessRepository.upsert(ownerAccount, () -> mainHandler.post(() -> {
+            currentOwner = normalizedOwner;
+            attachAccessSourceForEmail(normalizedEmail);
+            if (onComplete != null) onComplete.run();
+        }));
+    }
+
+    public void signOut() {
+        accountAccessRepository.getOwnerAccountAsync(active -> {
+            firestoreHelper.signOut();
+            if (active != null) {
+                vehicleAccessRepository.clearForUser(normalizeEmail(active.getEmail()));
             }
+            vehicleRepository.clearAllVehiclesAsync(() ->
+                    accountAccessRepository.clearAll(() -> mainHandler.post(() -> {
+                        currentOwner = null;
+                        observedEmail = null;
+                        initProjectionStream(null);
+                        updateState(current -> current.withSignOutCompleted("Signed out"));
+                    }))
+            );
         });
     }
 
@@ -111,7 +199,7 @@ public class AccountAccessViewModel extends AndroidViewModel {
     }
 
     public void checkCanAddVehicle(@NonNull CanAddVehicleCallback callback) {
-        vehicleRepository.getAllTargetMacAddressesAsync(existingMacs -> {
+        vehicleRepository.getAllActiveTargetMacAddressesAsync(existingMacs -> {
             List<String> macs = existingMacs != null ? existingMacs : Collections.emptyList();
             mainHandler.post(() -> {
                 if (macs.size() >= MAX_VEHICLES) {
@@ -120,41 +208,6 @@ public class AccountAccessViewModel extends AndroidViewModel {
                     callback.onCanAdd(macs);
                 }
             });
-        });
-    }
-
-    public void persistVerifiedAccount(@NonNull OwnerProfile ownerProfile,
-                                       @Nullable Runnable onComplete) {
-        String normalizedEmail = normalizeEmail(ownerProfile.email());
-        OwnerProfile normalizedOwner = new OwnerProfile(ownerProfile.name(), normalizedEmail);
-
-        if (normalizedEmail.isEmpty()) {
-            updateState(current -> current.withData(normalizedOwner, Collections.emptyList()));
-            runOnMain(onComplete);
-            return;
-        }
-
-        AccountAccessEntity entity = new AccountAccessEntity(
-                normalizedEmail,
-                normalizedOwner.name(),
-                AccessStatus.OWNER.name(),
-                System.currentTimeMillis()
-        );
-        accountAccessRepository.upsert(entity, () -> {
-            updateState(current -> current.withData(normalizedOwner, Collections.emptyList()));
-            runOnMain(onComplete);
-        });
-    }
-
-    public void signOut() {
-        accountAccessRepository.getActiveAccountAsync(active -> {
-            firestoreHelper.signOut();
-            if (active != null) {
-                vehicleAccessRepository.clearForOwner(normalizeEmail(active.getEmail()));
-            }
-            accountAccessRepository.clearAll(() ->
-                    updateState(current -> current.withSignOutCompleted("Signed out"))
-            );
         });
     }
 
@@ -176,7 +229,6 @@ public class AccountAccessViewModel extends AndroidViewModel {
                 updateState(current -> current
                         .withRestoring(false)
                         .withToast("Restored " + restoredVehicles.size() + " vehicle(s)"));
-                reloadAccessState();
             }
 
             @Override
@@ -195,18 +247,59 @@ public class AccountAccessViewModel extends AndroidViewModel {
     @Override
     protected void onCleared() {
         unregisterNetworkCallback();
+        projectionMediator.removeObserver(projectionObserver);
         firestoreHelper.shutdown();
         super.onCleared();
     }
 
-    private void runOnMain(@Nullable Runnable runnable) {
-        if (runnable == null) return;
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            runnable.run();
+    // --- Projection Pipeline ---
+
+    private void attachAccessSourceForEmail(@NonNull String ownerEmail) {
+        if (ownerEmail.equals(observedEmail) && activeProjectionLiveData != null) {
+            List<VehicleAccessListItemProjection> latest = activeProjectionLiveData.getValue();
+            if (latest != null && currentOwner != null) {
+                updateState(current -> current.withData(currentOwner, latest));
+            }
+            return;
+        }
+
+        observedEmail = ownerEmail;
+        LiveData<List<VehicleAccessEntity>> accessSource =
+                vehicleAccessRepository.observeAccessEntitiesForUser(ownerEmail);
+        initProjectionStream(accessSource);
+    }
+
+    private void initProjectionStream(@Nullable LiveData<List<VehicleAccessEntity>> accessSource) {
+        if (activeProjectionLiveData != null) {
+            projectionMediator.removeSource(activeProjectionLiveData);
+        }
+        currentAccessSource = accessSource;
+
+        LiveData<List<VehicleAccessEntity>> effectiveAccess =
+                accessSource != null ? accessSource : new MutableLiveData<>(Collections.emptyList());
+
+        activeProjectionLiveData = new VehicleAccessProjectionLiveData(
+                effectiveAccess,
+                vehicleSource,
+                inviteSource
+        );
+
+        projectionMediator.addSource(activeProjectionLiveData, projectionMediator::setValue);
+        projectionMediator.removeObserver(projectionObserver);
+        projectionMediator.observeForever(projectionObserver);
+    }
+
+    private void handleNewProjections(@Nullable List<VehicleAccessListItemProjection> projections) {
+        List<VehicleAccessListItemProjection> safeList =
+                projections != null ? projections : Collections.emptyList();
+        if (currentOwner == null) {
+            updateState(current -> current.withData(null, Collections.emptyList()));
         } else {
-            mainHandler.post(runnable);
+            updateState(current -> current.withData(currentOwner, safeList));
         }
     }
+
+    // --- Connectivity & State Helpers ---
 
     private void registerNetworkCallback() {
         if (connectivityManager == null) return;

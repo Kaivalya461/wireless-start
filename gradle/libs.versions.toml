@@ -21,6 +21,8 @@ appcompatVersion = "1.8.0"
 wear = "1.4.0"
 firebaseFirestore = "27.2.0"
 recyclerview = "1.4.0"
+annotations = "15.0"
+annotationJvm = "1.11.0"
 
 [libraries]
 androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "roomRuntime" }
@@ -48,6 +50,8 @@ watchface-complications-data-source-ktx = { group = "androidx.wear.watchface", n
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompatVersion" }
 google-firebase-firestore = { group = "com.google.firebase", name = "firebase-firestore", version.ref = "firebaseFirestore" }
 androidx-recyclerview = { group = "androidx.recyclerview", name = "recyclerview", version.ref = "recyclerview" }
+annotations = { group = "org.jetbrains", name = "annotations", version.ref = "annotations" }
+androidx-annotation-jvm = { group = "androidx.annotation", name = "annotation-jvm", version.ref = "annotationJvm" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

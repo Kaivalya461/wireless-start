@@ -42,9 +42,19 @@ public class CommandLogsRepository {
         this.dbExecutor = Executors.newSingleThreadExecutor();
     }
 
-    public void insertLog(String macAddress, String command, String result, long timestamp, long timeTaken) {
+    public void insertCommandLogAsync(String macAddress,
+                                      String command,
+                                      String result,
+                                      long timestamp,
+                                      long timeTaken,
+                                      @Nullable Callback<Long> onComplete) {
         CommandLogEntity log = new CommandLogEntity(macAddress, command, result, timestamp, timeTaken);
-        dbExecutor.execute(() -> commandLogDao.insert(log));
+        dbExecutor.execute(() -> {
+            long commandLogId = commandLogDao.insert(log);
+            if (onComplete != null) {
+                mainHandler.post(() -> onComplete.onResult(commandLogId));
+            }
+        });
     }
 
     public LiveData<List<CommandLogEntity>> getLogsForVehicle(String macAddress) {
@@ -87,6 +97,25 @@ public class CommandLogsRepository {
         dbExecutor.execute(() -> {
             CommandLogEntity latest = getLatestSuccessfulLog(macAddress);
             mainHandler.post(() -> callback.onResult(latest));
+        });
+    }
+
+    public void updateTimeTakenAsync(long logId, long timeTaken) {
+        final long safeTimeTaken = Math.max(0L, timeTaken);
+        dbExecutor.execute(() -> commandLogDao.updateTimeTakenById(logId, safeTimeTaken));
+    }
+
+    public void updateCommandLogAsync(long logId,
+                                      @NonNull String command,
+                                      @NonNull String result,
+                                      long timeTaken,
+                                      @Nullable Runnable onComplete) {
+        final long safeTimeTaken = Math.max(0L, timeTaken);
+        dbExecutor.execute(() -> {
+            commandLogDao.updateCommandResultAndTimeById(logId, command, result, safeTimeTaken);
+            if (onComplete != null) {
+                mainHandler.post(onComplete);
+            }
         });
     }
 }

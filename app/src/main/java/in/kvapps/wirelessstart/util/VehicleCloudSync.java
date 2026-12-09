@@ -1,6 +1,5 @@
 package in.kvapps.wirelessstart.util;
 
-import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -19,6 +18,7 @@ import com.google.firebase.firestore.QuerySnapshot;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -33,7 +33,9 @@ import javax.inject.Inject;
 
 import in.kvapps.wirelessstart.ble.security.TrustedUserStore;
 import in.kvapps.wirelessstart.dto.RestoredVehicle;
+import in.kvapps.wirelessstart.dto.TrustedInvite;
 import in.kvapps.wirelessstart.enums.AuthRole;
+import in.kvapps.wirelessstart.enums.ItemKind;
 import in.kvapps.wirelessstart.helper.WirelessStartFirestoreHelper;
 import in.kvapps.wirelessstart.model.Vehicle;
 
@@ -41,6 +43,7 @@ import in.kvapps.wirelessstart.model.Vehicle;
 public class VehicleCloudSync {
 
     public static final String COLLECTION_VEHICLES = "wirelessStartVehicles";
+    public static final String COLLECTION_TRUSTED_INVITES = "wirelessStartTrustedInvites";
     public static final String SUBCOLLECTION_SLOTS = "slots";
 
     private static final String TAG = "VehicleCloudSync";
@@ -51,7 +54,7 @@ public class VehicleCloudSync {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     public interface SyncCallback {
-        void onSynced(@NonNull List<RestoredVehicle> restoredVehicles);
+        void onSynced(@NonNull List<RestoredVehicle> restoredVehicles, @NonNull List<TrustedInvite> restoredTrustedInvites);
         void onError(@NonNull String message);
     }
 
@@ -81,11 +84,16 @@ public class VehicleCloudSync {
      * Option 2 (Prototype): Stores vehicle metadata and memberUids in wirelessStartVehicles/{mac},
      * and stores slotId, role (as text enum name), and secretHex under
      * wirelessStartVehicles/{mac}/slots/{uid} so owner and trusted users do not overwrite each other.
+     * -------------------
+     * - For OWNER claim: creates/updates vehicle metadata & memberUids on wirelessStartVehicles/{mac},
+     *   then writes the owner's slot under wirelessStartVehicles/{mac}/slots/{uid}.
+     * - For INVITED / TRUSTED acceptance: adds the user to memberUids (via arrayUnion) and writes
+     *   the new slot under wirelessStartVehicles/{mac}/slots/{uid} without overwriting vehicle metadata.
      */
     public void pushVehicle(@NonNull Vehicle vehicle,
                             @Nullable String ownerEmail,
                             int slotId,
-                            @Nullable AuthRole authRole,
+                            @NonNull AuthRole authRole,
                             @Nullable String secretHex,
                             @Nullable ActionCallback callback) {
         String uid = getCurrentUid();
@@ -93,35 +101,37 @@ public class VehicleCloudSync {
             if (callback != null) callback.onError("User is not authenticated.");
             return;
         }
+
         if (vehicle.getMacAddress() == null || vehicle.getMacAddress().trim().isEmpty()) {
             if (callback != null) callback.onError("Vehicle MAC address is missing.");
             return;
         }
 
         String mac = normalizeMac(vehicle.getMacAddress());
-        String normalizedEmail = ownerEmail != null
-                ? WirelessStartFirestoreHelper.normalizeEmail(ownerEmail)
-                : (firebaseAuth.getCurrentUser() != null && firebaseAuth.getCurrentUser().getEmail() != null
-                   ? WirelessStartFirestoreHelper.normalizeEmail(firebaseAuth.getCurrentUser().getEmail())
-                   : "");
-
+        String normalizedEmail = resolveNormalizedEmail(ownerEmail);
         DocumentReference vehicleRef = firestore.collection(COLLECTION_VEHICLES).document(mac);
+        long now = System.currentTimeMillis();
 
+        if (authRole == AuthRole.OWNER) {
+            pushOwnerVehicleClaim(vehicleRef, vehicle, mac, uid, normalizedEmail, slotId, authRole, secretHex, now, callback);
+        } else if (authRole == AuthRole.TRUSTED) {
+            pushInvitedUserSlot(vehicleRef, mac, uid, normalizedEmail, slotId, authRole, secretHex, now, callback);
+        }
+    }
+
+    private void pushOwnerVehicleClaim(@NonNull DocumentReference vehicleRef,
+                                       @NonNull Vehicle vehicle,
+                                       @NonNull String mac,
+                                       @NonNull String uid,
+                                       @NonNull String normalizedEmail,
+                                       int slotId,
+                                       @NonNull AuthRole authRole,
+                                       @Nullable String secretHex,
+                                       long now,
+                                       @Nullable ActionCallback callback) {
         vehicleRef.get()
                 .addOnSuccessListener(existing -> {
-                    Set<String> memberUids = new LinkedHashSet<>();
-                    Object rawMembers = existing.exists() ? existing.get("memberUids") : null;
-                    if (rawMembers instanceof List<?>) {
-                        for (Object item : (List<?>) rawMembers) {
-                            if (item != null) {
-                                String cleanUid = String.valueOf(item).trim();
-                                if (!cleanUid.isEmpty()) {
-                                    memberUids.add(cleanUid);
-                                }
-                            }
-                        }
-                    }
-
+                    Set<String> memberUids = extractMemberUids(existing);
                     String existingOwnerUid = existing.exists() ? existing.getString("ownerUid") : null;
                     String effectiveOwnerUid = (existingOwnerUid != null && !existingOwnerUid.trim().isEmpty())
                             ? existingOwnerUid.trim()
@@ -129,8 +139,6 @@ public class VehicleCloudSync {
 
                     memberUids.add(effectiveOwnerUid);
                     memberUids.add(uid);
-
-                    long now = System.currentTimeMillis();
 
                     Map<String, Object> doc = new HashMap<>();
                     doc.put("macAddress", mac);
@@ -144,22 +152,76 @@ public class VehicleCloudSync {
 
                     vehicleRef.set(doc)
                             .addOnSuccessListener(unused -> writeUserSlotIfPresent(
-                                    vehicleRef, uid, effectiveOwnerUid, normalizedEmail, slotId, authRole, secretHex, now, callback))
-                            .addOnFailureListener(e -> {
-                                if (callback != null) {
-                                    callback.onError(e.getMessage() != null
-                                            ? e.getMessage()
-                                            : "Failed to save vehicle");
-                                }
-                            });
+                                    vehicleRef, uid, effectiveOwnerUid, normalizedEmail,
+                                    slotId, authRole, secretHex, now, callback))
+                            .addOnFailureListener(e -> notifyError(callback, e, "Failed to save vehicle"));
                 })
+                .addOnFailureListener(e -> notifyError(callback, e, "Failed to inspect existing vehicle"));
+    }
+
+    private void pushInvitedUserSlot(@NonNull DocumentReference vehicleRef,
+                                     @NonNull String mac,
+                                     @NonNull String uid,
+                                     @NonNull String normalizedEmail,
+                                     int slotId,
+                                     @NonNull AuthRole authRole,
+                                     @Nullable String secretHex,
+                                     long now,
+                                     @Nullable ActionCallback callback) {
+        AuthRole effectiveSlotRole = (authRole == AuthRole.INVITED) ? AuthRole.TRUSTED : authRole;
+
+        // Ensure friend UID is in memberUids if Firestore rules allow arrayUnion, then write slots/{uid}
+        vehicleRef.update("memberUids", com.google.firebase.firestore.FieldValue.arrayUnion(uid))
+                .addOnSuccessListener(unused -> writeUserSlotIfPresent(
+                        vehicleRef, uid, null, normalizedEmail,
+                        slotId, effectiveSlotRole, secretHex, now, callback))
                 .addOnFailureListener(e -> {
-                    if (callback != null) {
-                        callback.onError(e.getMessage() != null
-                                ? e.getMessage()
-                                : "Failed to inspect existing vehicle");
-                    }
+                    // If vehicle doc hasn't been created yet or arrayUnion isn't permitted before slot write,
+                    // attempt writing the slot directly so invite acceptance isn't blocked.
+                    writeUserSlotIfPresent(
+                            vehicleRef, uid, null, normalizedEmail,
+                            slotId, effectiveSlotRole, secretHex, now, callback);
                 });
+    }
+
+    @NonNull
+    private String resolveNormalizedEmail(@Nullable String ownerEmail) {
+        if (ownerEmail != null && !ownerEmail.trim().isEmpty()) {
+            return WirelessStartFirestoreHelper.normalizeEmail(ownerEmail);
+        }
+        if (firebaseAuth != null
+                && firebaseAuth.getCurrentUser() != null
+                && firebaseAuth.getCurrentUser().getEmail() != null) {
+            return WirelessStartFirestoreHelper.normalizeEmail(firebaseAuth.getCurrentUser().getEmail());
+        }
+        return "";
+    }
+
+    @NonNull
+    private Set<String> extractMemberUids(@Nullable com.google.firebase.firestore.DocumentSnapshot existing) {
+        Set<String> memberUids = new LinkedHashSet<>();
+        if (existing != null && existing.exists()) {
+            Object rawMembers = existing.get("memberUids");
+            if (rawMembers instanceof List<?>) {
+                for (Object item : (List<?>) rawMembers) {
+                    if (item != null) {
+                        String cleanUid = String.valueOf(item).trim();
+                        if (!cleanUid.isEmpty()) {
+                            memberUids.add(cleanUid);
+                        }
+                    }
+                }
+            }
+        }
+        return memberUids;
+    }
+
+    private void notifyError(@Nullable ActionCallback callback,
+                             @Nullable Exception e,
+                             @NonNull String fallbackMessage) {
+        if (callback != null) {
+            callback.onError(e != null && e.getMessage() != null ? e.getMessage() : fallbackMessage);
+        }
     }
 
     private void writeUserSlotIfPresent(@NonNull DocumentReference vehicleRef,
@@ -287,15 +349,35 @@ public class VehicleCloudSync {
             return;
         }
 
+        FirebaseUser currentUser = firebaseAuth.getCurrentUser();
+        String rawEmail = (currentUser != null) ? currentUser.getEmail() : null;
+        String normalizedEmail = (rawEmail != null && !rawEmail.trim().isEmpty())
+                ? WirelessStartFirestoreHelper.normalizeEmail(rawEmail)
+                : "";
+
+        List<Task<QuerySnapshot>> tasks = new ArrayList<>();
+
         Task<QuerySnapshot> ownedTask = firestore.collection(COLLECTION_VEHICLES)
                 .whereEqualTo("ownerUid", uid)
                 .get();
+        tasks.add(ownedTask);
 
         Task<QuerySnapshot> memberTask = firestore.collection(COLLECTION_VEHICLES)
                 .whereArrayContains("memberUids", uid)
                 .get();
+        tasks.add(memberTask);
 
-        Tasks.whenAllComplete(Arrays.asList(ownedTask, memberTask))
+        Task<QuerySnapshot> pendingInvitesTask = null;
+        if (!normalizedEmail.isEmpty()) {
+            pendingInvitesTask = firestore.collection(COLLECTION_TRUSTED_INVITES)
+                    .whereEqualTo("friendEmail", normalizedEmail)
+                    .get();
+            tasks.add(pendingInvitesTask);
+        }
+
+        final Task<QuerySnapshot> finalPendingTask = pendingInvitesTask;
+
+        Tasks.whenAllComplete(tasks)
                 .addOnCompleteListener(allTasks -> {
                     Map<String, DocumentSnapshot> uniqueByMac = new LinkedHashMap<>();
                     Exception firstError = null;
@@ -329,15 +411,59 @@ public class VehicleCloudSync {
                         }
                     }
 
-                    if (uniqueByMac.isEmpty() && firstError != null) {
+                    // Collect pending invites for MACs not already in owned/member vehicles
+                    Map<String, TrustedInvite> pendingInvitesByMac = new LinkedHashMap<>();
+                    if (finalPendingTask != null) {
+                        if (!finalPendingTask.isSuccessful()) {
+                            if (firstError == null && finalPendingTask.getException() != null) {
+                                firstError = finalPendingTask.getException();
+                            }
+                        } else if (finalPendingTask.getResult() != null) {
+                            for (DocumentSnapshot doc : finalPendingTask.getResult().getDocuments()) {
+                                Long slotObj = doc.getLong("slotId");
+                                String secret = doc.getString("secretHex");
+                                String rawMac = doc.getString("macAddress");
+                                if (slotObj == null || secret == null || secret.trim().isEmpty()
+                                        || rawMac == null || rawMac.trim().isEmpty()) {
+                                    continue;
+                                }
+                                String mac = normalizeMac(rawMac);
+                                if (uniqueByMac.containsKey(mac)) {
+                                    continue;
+                                }
+                                String vehicleId = doc.getString("vehicleId");
+                                String vehicleName = doc.getString("vehicleName");
+                                String ownerUid = doc.getString("ownerUid");
+                                String ownerEmail = doc.getString("ownerEmail");
+                                String status = doc.getString("role");
+                                String role = doc.getString("role");
+
+                                pendingInvitesByMac.put(mac, new TrustedInvite(
+                                        doc.getId(),
+                                        (vehicleId != null && !vehicleId.trim().isEmpty()) ? vehicleId.trim() : mac,
+                                        mac,
+                                        (vehicleName != null && !vehicleName.trim().isEmpty()) ? vehicleName.trim() : mac,
+                                        ownerUid != null ? ownerUid : "",
+                                        ownerEmail != null ? ownerEmail : "",
+                                        normalizedEmail,
+                                        slotObj.intValue(),
+                                        secret.trim(),
+                                        (status != null && !status.trim().isEmpty()) ? status.trim() : "PENDING",
+                                        AuthRole.fromString(role)
+                                ));
+                            }
+                        }
+                    }
+
+                    if (uniqueByMac.isEmpty() && pendingInvitesByMac.isEmpty() && firstError != null) {
                         callback.onError(firstError.getMessage() != null
                                 ? firstError.getMessage()
                                 : "Failed to restore vehicles");
                         return;
                     }
 
-                    if (uniqueByMac.isEmpty()) {
-                        mainHandler.post(() -> callback.onSynced(new ArrayList<>()));
+                    if (uniqueByMac.isEmpty() && pendingInvitesByMac.isEmpty()) {
+                        mainHandler.post(() -> callback.onSynced(Collections.emptyList(), Collections.emptyList()));
                         return;
                     }
 
@@ -391,10 +517,13 @@ public class VehicleCloudSync {
                                 }
                             }
 
-                            restoredVehicles.add(new RestoredVehicle(name, mac, slotId, authRole));
+                            restoredVehicles.add(new RestoredVehicle(name, mac, slotId, authRole, ItemKind.ACCESS));
                         }
 
-                        mainHandler.post(() -> callback.onSynced(restoredVehicles));
+                        // Prepared TrustedInvites from Cloud
+                        List<TrustedInvite> restoredTrustedInvites = new ArrayList<>(pendingInvitesByMac.values());
+
+                        mainHandler.post(() -> callback.onSynced(restoredVehicles, restoredTrustedInvites));
                     });
                 });
     }
@@ -435,5 +564,91 @@ public class VehicleCloudSync {
                     + ", role=" + authRole.name()
                     + ", saved=" + saved);
         });
+    }
+
+    public void createTrustedInvite(@NonNull String vehicleId,
+                                    @NonNull String rawMac,
+                                    @NonNull String vehicleName,
+                                    @Nullable String ownerEmail,
+                                    @NonNull String rawFriendEmail,
+                                    int slotId,
+                                    @NonNull String secretHex,
+                                    @Nullable ActionCallback callback) {
+        String ownerUid = getCurrentUid();
+        if (ownerUid == null) {
+            if (callback != null) callback.onError("Owner is not authenticated.");
+            return;
+        }
+
+        String mac = normalizeMac(rawMac);
+        String friendEmail = WirelessStartFirestoreHelper.normalizeEmail(rawFriendEmail);
+        String cleanOwnerEmail = ownerEmail != null
+                ? WirelessStartFirestoreHelper.normalizeEmail(ownerEmail)
+                : (firebaseAuth.getCurrentUser() != null && firebaseAuth.getCurrentUser().getEmail() != null
+                   ? WirelessStartFirestoreHelper.normalizeEmail(firebaseAuth.getCurrentUser().getEmail())
+                   : "");
+
+        if (mac.isEmpty() || friendEmail.isEmpty() || slotId <= 0 || secretHex.trim().isEmpty()) {
+            if (callback != null) callback.onError("Invalid invite parameters.");
+            return;
+        }
+
+        String inviteId = buildInviteId(mac, friendEmail);
+        long now = System.currentTimeMillis();
+
+        Map<String, Object> inviteDoc = new HashMap<>();
+        inviteDoc.put("vehicleId", vehicleId);
+        inviteDoc.put("macAddress", mac);
+        inviteDoc.put("vehicleName", vehicleName);
+        inviteDoc.put("ownerUid", ownerUid);
+        inviteDoc.put("ownerEmail", cleanOwnerEmail);
+        inviteDoc.put("friendEmail", friendEmail);
+        inviteDoc.put("slotId", slotId);
+        inviteDoc.put("role", AuthRole.INVITED.name());
+        inviteDoc.put("secretHex", secretHex.trim()); // Replace with AES-GCM encrypted payload for production
+        inviteDoc.put("status", "PENDING");
+        inviteDoc.put("createdAt", now);
+        inviteDoc.put("updatedAt", now);
+
+        firestore.collection(COLLECTION_TRUSTED_INVITES)
+                .document(inviteId)
+                .set(inviteDoc)
+                .addOnSuccessListener(unused -> {
+                    if (callback != null) callback.onSuccess();
+                })
+                .addOnFailureListener(e -> {
+                    if (callback != null) {
+                        callback.onError(e.getMessage() != null ? e.getMessage() : "Failed to create invite");
+                    }
+                });
+    }
+
+    @NonNull
+    private String buildInviteId(@NonNull String normalizedMac, @NonNull String normalizedEmail) {
+        String safeEmail = normalizedEmail.replaceAll("[^a-z0-9._-]", "_");
+        return normalizedMac + "_" + safeEmail;
+    }
+
+    public void deleteTrustedInvite(@NonNull TrustedInvite invite,
+                                    @Nullable ActionCallback callback) {
+        String friendUid = getCurrentUid();
+        if (friendUid == null) {
+            if (callback != null) callback.onError("User is not authenticated.");
+            return;
+        }
+
+        firestore.collection(COLLECTION_TRUSTED_INVITES)
+                .document(invite.inviteId())
+                .delete()
+                .addOnSuccessListener(unused -> {
+                    if (callback != null) callback.onSuccess();
+                })
+                .addOnFailureListener(e -> {
+                    if (callback != null) {
+                        callback.onError(e.getMessage() != null
+                                ? e.getMessage()
+                                : "Failed to decline and delete invite");
+                    }
+                });
     }
 }

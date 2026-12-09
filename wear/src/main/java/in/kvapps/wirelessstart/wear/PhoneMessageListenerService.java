@@ -5,10 +5,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.util.Log;
+
 import androidx.annotation.NonNull;
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester;
 
@@ -22,11 +24,14 @@ import com.google.gson.Gson;
 import java.nio.charset.StandardCharsets;
 
 import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.enums.CommandSource;
 import in.kvapps.wirelessstart.shared.enums.VehicleNearbyEvent;
+import in.kvapps.wirelessstart.shared.model.ActionResultPayload;
 import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
 import in.kvapps.wirelessstart.wear.complication.WirelessStartComplicationService;
 import in.kvapps.wirelessstart.wear.pubsub.NearbyVehicleEventBus;
 import in.kvapps.wirelessstart.wear.pubsub.StartEventBus;
+import in.kvapps.wirelessstart.wear.util.CommandLogUtil;
 
 // Listener to consume messages sent by Phone App
 public class PhoneMessageListenerService extends WearableListenerService {
@@ -50,8 +55,33 @@ public class PhoneMessageListenerService extends WearableListenerService {
                 handleVehicleNearbyEventMessage(messageEvent);
                 break;
 
+            case Constants.ACTION_RESULT_EVENT_PATH:
+                handleActionResultEventMessage(messageEvent);
+                break;
+
             default:
                 break;
+        }
+    }
+
+    private void handleActionResultEventMessage(@NonNull MessageEvent messageEvent) {
+        Log.d(TAG, "ACTION_RESULT message received from phone.");
+        String jsonPayload = new String(messageEvent.getData(), StandardCharsets.UTF_8);
+        ActionResultPayload payload = new Gson().fromJson(jsonPayload, ActionResultPayload.class);
+        if (payload == null) {
+            Log.w(TAG, "null ActionResultPayload received on ACTION_RESULT_EVENT_PATH");
+            return;
+        }
+
+        NearbyVehicleEventBus.notifyStopPulseEffect(payload);
+
+        if (CommandSource.WATCH.equals(payload.commandSource())) {
+            // Send an event back to Phone layer with action timeTaken data, eventually inserts the CommandLog Entry.
+            // ActionStartTime must be evaluated in same device to avoid cross-device wall clock discrepancies.
+            Long timeTaken = payload.commandStartTime() > 0L
+                    ? Math.abs(SystemClock.elapsedRealtime() - payload.commandStartTime())
+                    : null;
+            CommandLogUtil.sendCommandLogUpsertToPhone(this, payload, timeTaken);
         }
     }
 
@@ -122,10 +152,6 @@ public class PhoneMessageListenerService extends WearableListenerService {
                 case NEARBY_FAR_AWAY:
                     // Added for future use; maybe real time rssi based vehicle distance indicator on watch
                     Log.d(TAG, "Vehicle event -> " + payload.getEvent() + " (ignored for now): " + vehicleName);
-                    break;
-
-                case ACTION_RESPONSE:
-                    NearbyVehicleEventBus.notifyStopPulseEffect(payload);
                     break;
             }
         } catch (Exception e) {

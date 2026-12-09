@@ -4,42 +4,52 @@ import androidx.annotation.NonNull;
 import androidx.room.Entity;
 import androidx.room.ForeignKey;
 import androidx.room.Index;
-import androidx.room.PrimaryKey;
 
 @Entity(
         tableName = "vehicle_access",
-        foreignKeys = @ForeignKey(
-                entity = AccountAccessEntity.class,
-                parentColumns = "email",
-                childColumns = "ownerEmail",
-                onDelete = ForeignKey.CASCADE
-        ),
-        indices = {@Index("ownerEmail")}
+        primaryKeys = {"vehicleId", "userEmail"},
+        foreignKeys = {
+                @ForeignKey(
+                        entity = Vehicle.class,
+                        parentColumns = "id",
+                        childColumns = "vehicleId",
+                        onDelete = ForeignKey.CASCADE
+                ),
+                @ForeignKey(
+                        entity = AccountAccessEntity.class,
+                        parentColumns = "email",
+                        childColumns = "userEmail",
+                        onDelete = ForeignKey.CASCADE
+                )
+        },
+        indices = {
+                @Index("vehicleId"),
+                @Index("userEmail")
+        }
 )
 public class VehicleAccessEntity {
 
-    @PrimaryKey
     @NonNull
     private String vehicleId;
 
     @NonNull
-    private String ownerEmail;
+    private String userEmail;
 
     private String subtitle;
     private int slotId;
     private String status; // OWNER, TRUSTED, REVOKED
-    private String hmacSecret; // populated once provisioned/synced
+    private String hmacSecret;
     private long updatedAt;
 
     public VehicleAccessEntity(@NonNull String vehicleId,
-                               @NonNull String ownerEmail,
+                               @NonNull String userEmail,
                                String subtitle,
                                int slotId,
                                String status,
                                String hmacSecret,
                                long updatedAt) {
         this.vehicleId = vehicleId;
-        this.ownerEmail = ownerEmail;
+        this.userEmail = userEmail;
         this.subtitle = subtitle;
         this.slotId = slotId;
         this.status = status;
@@ -57,12 +67,12 @@ public class VehicleAccessEntity {
     }
 
     @NonNull
-    public String getOwnerEmail() {
-        return ownerEmail;
+    public String getUserEmail() {
+        return userEmail;
     }
 
-    public void setOwnerEmail(@NonNull String ownerEmail) {
-        this.ownerEmail = ownerEmail;
+    public void setUserEmail(@NonNull String userEmail) {
+        this.userEmail = userEmail;
     }
 
     public String getSubtitle() {

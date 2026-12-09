@@ -6,8 +6,6 @@ import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 import javax.inject.Inject;
@@ -25,11 +23,9 @@ public class BleAuthCoordinator {
     }
 
     private static final long AUTH_REQ_DELAY_MS = 50L;
-    private static final long LEGACY_AUTH_FALLBACK_MS = 2100L;
 
     private final TrustedUserStore trustedUserStore;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Map<String, Runnable> pendingLegacyFallbacks = new ConcurrentHashMap<>();
 
     @Nullable
     private Function<String, BleDeviceSession> sessionProvider;
@@ -49,7 +45,7 @@ public class BleAuthCoordinator {
 
     /**
      * Called after CCCD notifications are enabled for a connected device.
-     * Sends AUTH_REQ (v5.x) and arms a fallback timer for legacy v4.x firmware.
+     * Sends AUTH_REQ to initiate challenge-response authentication.
      */
     public void onNotificationsReady(@NonNull String macAddress) {
         mainHandler.postDelayed(() -> {
@@ -58,9 +54,7 @@ public class BleAuthCoordinator {
             if (session == null) {
                 return;
             }
-            if (session.requestAuthChallenge()) {
-                scheduleLegacyFallback(macAddress, LEGACY_AUTH_FALLBACK_MS);
-            }
+            session.requestAuthChallenge();
         }, AUTH_REQ_DELAY_MS);
     }
 
@@ -71,20 +65,6 @@ public class BleAuthCoordinator {
     public boolean handleIncomingNotification(@NonNull String macAddress, @NonNull byte[] payload) {
         return dispatchChallengeResponseIfPresent(macAddress, payload)
                 || handleAuthOkIfPresent(macAddress, payload);
-    }
-
-    public void cancelFallback(@NonNull String macAddress) {
-        Runnable existing = pendingLegacyFallbacks.remove(macAddress);
-        if (existing != null) {
-            mainHandler.removeCallbacks(existing);
-        }
-    }
-
-    public void clearAll() {
-        for (Runnable callback : pendingLegacyFallbacks.values()) {
-            mainHandler.removeCallbacks(callback);
-        }
-        pendingLegacyFallbacks.clear();
     }
 
     private boolean dispatchChallengeResponseIfPresent(@NonNull String macAddress, @NonNull byte[] payload) {
@@ -106,33 +86,11 @@ public class BleAuthCoordinator {
         if (matched == null) {
             return false;
         }
-        cancelFallback(macAddress);
         AuthStateListener currentListener = this.listener;
         if (currentListener != null) {
-            currentListener.onLog("Auth verified (" + matched.getWireValue()
-                    + ") for [" + macAddress + "] -> marking CONNECTED");
+            currentListener.onLog("Auth verified for [" + macAddress + "]");
             mainHandler.post(() -> currentListener.onAuthSucceeded(macAddress));
         }
         return true;
-    }
-
-    // TODO: Remove once legacy v4.x firmware support is retired.
-    private void scheduleLegacyFallback(@NonNull String macAddress, long delayMs) {
-        cancelFallback(macAddress);
-        Runnable fallback = () -> {
-            pendingLegacyFallbacks.remove(macAddress);
-            Function<String, BleDeviceSession> provider = this.sessionProvider;
-            if (provider == null || provider.apply(macAddress) == null) {
-                return;
-            }
-            AuthStateListener currentListener = this.listener;
-            if (currentListener != null) {
-                currentListener.onLog("No AUTH_CHALLENGE/AUTH_OK from [" + macAddress
-                        + "] within " + delayMs + "ms -> assuming legacy firmware, marking CONNECTED");
-                currentListener.onAuthSucceeded(macAddress);
-            }
-        };
-        pendingLegacyFallbacks.put(macAddress, fallback);
-        mainHandler.postDelayed(fallback, delayMs);
     }
 }

@@ -6,8 +6,8 @@ import android.os.Looper;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.lifecycle.LiveData;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -18,26 +18,16 @@ import javax.inject.Singleton;
 
 import dagger.hilt.android.qualifiers.ApplicationContext;
 import in.kvapps.wirelessstart.dao.VehicleAccessDao;
-import in.kvapps.wirelessstart.dao.VehicleDao;
 import in.kvapps.wirelessstart.db.AppDatabase;
-import in.kvapps.wirelessstart.enums.AccessStatus;
-import in.kvapps.wirelessstart.model.Vehicle;
+import in.kvapps.wirelessstart.enums.AuthRole;
 import in.kvapps.wirelessstart.model.VehicleAccessEntity;
-import in.kvapps.wirelessstart.model.VehicleAccessItem;
+import in.kvapps.wirelessstart.model.VehicleAccessWithUser;
 
 @Singleton
 public class VehicleAccessRepository {
     private static final String TAG = "VehicleAccessRepository";
 
-    @FunctionalInterface
-    public interface Callback<T> {
-        void onResult(@NonNull T result);
-    }
-
-    private static volatile VehicleAccessRepository instance;
-
     private final VehicleAccessDao vehicleAccessDao;
-    private final VehicleDao vehicleDao;
     private final ExecutorService executorService;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -46,122 +36,82 @@ public class VehicleAccessRepository {
         Context appContext = context.getApplicationContext();
         AppDatabase db = AppDatabase.getInstance(appContext);
         this.vehicleAccessDao = db.vehicleAccessDao();
-        this.vehicleDao = db.vehicleDao();
         this.executorService = Executors.newSingleThreadExecutor();
     }
 
     // --- UI Mapping Helpers for AccountAccessActivity ---
 
-    private List<VehicleAccessItem> getAccessItems(@NonNull String ownerEmail) {
+    @NonNull
+    public LiveData<List<VehicleAccessEntity>> observeAccessEntitiesForUser(@NonNull String ownerEmail) {
         String normalizedEmail = normalizeEmail(ownerEmail);
-        List<VehicleAccessEntity> entities = vehicleAccessDao.getVehiclesForOwner(normalizedEmail);
-        List<VehicleAccessItem> items = new ArrayList<>();
-
-        if (entities == null) {
-            return items;
-        }
-
-        for (VehicleAccessEntity entity : entities) {
-            Vehicle vehicle = vehicleDao.getVehicleById(entity.getVehicleId());
-            String title = (vehicle != null && vehicle.getName() != null && !vehicle.getName().isEmpty())
-                    ? vehicle.getName()
-                    : entity.getVehicleId();
-            String subtitle = entity.getSubtitle() != null ? entity.getSubtitle() : "";
-            AccessStatus status = parseStatus(entity.getStatus());
-
-            items.add(new VehicleAccessItem(
-                    entity.getVehicleId(),
-                    title,
-                    subtitle,
-                    status
-            ));
-        }
-        return items;
-    }
-
-    public void getAccessItemsAsync(@NonNull String ownerEmail, @NonNull Callback<List<VehicleAccessItem>> callback) {
-        executorService.execute(() -> {
-            List<VehicleAccessItem> items = getAccessItems(ownerEmail);
-            mainHandler.post(() -> callback.onResult(items));
-        });
-    }
-
-    private void saveAccessItems(@NonNull String ownerEmail, @NonNull List<VehicleAccessItem> items) {
-        String normalizedEmail = normalizeEmail(ownerEmail);
-        long now = System.currentTimeMillis();
-        List<VehicleAccessEntity> entities = new ArrayList<>();
-
-        for (int i = 0; i < items.size(); i++) {
-            VehicleAccessItem item = items.get(i);
-            String vehicleId = item.vehicleId();
-            if (vehicleId == null || vehicleId.trim().isEmpty()) {
-                continue;
-            }
-
-            String cleanId = vehicleId.trim();
-            VehicleAccessEntity existing = findExisting(cleanId, normalizedEmail);
-            int slotId = existing != null ? existing.getSlotId() : i + 1;
-            String hmacSecret = existing != null ? existing.getHmacSecret() : null;
-
-            entities.add(new VehicleAccessEntity(
-                    cleanId,
-                    normalizedEmail,
-                    item.subtitle(),
-                    slotId,
-                    item.status() != null ? item.status().name() : AccessStatus.OWNER.name(),
-                    hmacSecret,
-                    now
-            ));
-        }
-
-        vehicleAccessDao.upsertAll(entities);
-    }
-
-    public void saveAccessItemsAsync(@NonNull String ownerEmail, @NonNull List<VehicleAccessItem> items, @Nullable Runnable onComplete) {
-        executorService.execute(() -> {
-            saveAccessItems(ownerEmail, items);
-            if (onComplete != null) {
-                mainHandler.post(onComplete);
-            }
-        });
+        return vehicleAccessDao.observeAccessEntitiesForUser(normalizedEmail);
     }
 
     // --- Direct DAO Helpers ---
-
-    public List<VehicleAccessEntity> getVehiclesForOwner(@NonNull String ownerEmail) {
-        return vehicleAccessDao.getVehiclesForOwner(normalizeEmail(ownerEmail));
-    }
 
     public void upsertAll(@NonNull List<VehicleAccessEntity> items) {
         executorService.execute(() -> vehicleAccessDao.upsertAll(items));
     }
 
-    public void clearForOwner(@NonNull String ownerEmail) {
+    public void clearForUser(@NonNull String userEmail) {
         executorService.execute(() ->
-                vehicleAccessDao.clearForOwner(normalizeEmail(ownerEmail)));
+                vehicleAccessDao.clearForUser(normalizeEmail(userEmail)));
     }
 
-    public void deleteAccessForVehicle(@NonNull String ownerEmail, @NonNull String vehicleId) {
+    public void deleteAccessForVehicle(@NonNull String userEmail, @NonNull String vehicleId) {
         executorService.execute(() ->
-                vehicleAccessDao.deleteAccessForVehicle(normalizeEmail(ownerEmail), vehicleId));
-    }
-
-    private VehicleAccessEntity findExisting(@NonNull String vehicleId, @NonNull String normalizedEmail) {
-        return vehicleAccessDao.getAccessForVehicle(vehicleId, normalizedEmail);
+                vehicleAccessDao.deleteAccessForVehicle(normalizeEmail(userEmail), vehicleId.trim()));
     }
 
     private String normalizeEmail(@NonNull String email) {
         return email.trim().toLowerCase(Locale.ROOT);
     }
 
-    private AccessStatus parseStatus(String rawStatus) {
+    private AuthRole parseStatus(String rawStatus) {
         if (rawStatus == null || rawStatus.trim().isEmpty()) {
-            return AccessStatus.OWNER;
+            return AuthRole.UNKNOWN;
         }
         try {
-            return AccessStatus.valueOf(rawStatus.trim().toUpperCase(Locale.ROOT));
+            return AuthRole.valueOf(rawStatus.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
-            return AccessStatus.REVOKED;
+            return AuthRole.UNKNOWN;
         }
+    }
+
+    public LiveData<List<VehicleAccessWithUser>> observeAccessListForVehicle(@NonNull String vehicleId) {
+        return vehicleAccessDao.observeAccessListForVehicle(vehicleId.trim());
+    }
+
+    public void markSlotRevoked(@NonNull String vehicleId, int slotId, @Nullable Runnable onComplete) {
+        markSlotRevoked(vehicleId, slotId, System.currentTimeMillis(), onComplete);
+    }
+
+    public void markSlotRevoked(
+            @NonNull String vehicleId,
+            int slotId,
+            long updatedAt,
+            @Nullable Runnable onComplete
+    ) {
+        String cleanVehicleId = vehicleId.trim();
+        executorService.execute(() -> {
+            vehicleAccessDao.markSlotRevoked(cleanVehicleId, slotId, updatedAt);
+            if (onComplete != null) {
+                mainHandler.post(onComplete);
+            }
+        });
+    }
+
+    public void updateStatusBySlotId(@NonNull String vehicleId,
+                                     int slotId,
+                                     @NonNull AuthRole status,
+                                     @Nullable Runnable onComplete) {
+        String cleanVehicleId = vehicleId.trim();
+        String statusName = status.name();
+        executorService.execute(() -> {
+            vehicleAccessDao.updateStatusBySlotId(cleanVehicleId, slotId, statusName, System.currentTimeMillis());
+            if (onComplete != null) {
+                mainHandler.post(onComplete);
+            }
+        });
     }
 }

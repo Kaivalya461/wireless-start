@@ -1,6 +1,7 @@
 package in.kvapps.wirelessstart.wear.util;
 
 import android.content.Context;
+import android.os.SystemClock;
 import android.util.Log;
 import android.widget.Toast;
 
@@ -27,9 +28,8 @@ public class ActionUtil {
                                              @NonNull String targetPath,
                                              @Nullable String promptText,
                                              @Nullable String vehicleId) {
-        byte[] payload = (vehicleId != null && !vehicleId.trim().isEmpty())
-                ? vehicleId.trim().getBytes(StandardCharsets.UTF_8)
-                : new byte[0];
+        long effectiveStartTime = SystemClock.elapsedRealtime();
+        byte[] payload = buildActionPayload(vehicleId, effectiveStartTime);
 
         Task<CapabilityInfo> lookupTask = Wearable.getCapabilityClient(context)
                 .getCapability("dio_phone_app", CapabilityClient.FILTER_REACHABLE);
@@ -79,5 +79,12 @@ public class ActionUtil {
                 .addOnFailureListener(e ->
                         Log.e("ActionUtil", "Failed to sync schedule to Data Layer", e)
                 );
+    }
+
+    @NonNull
+    private static byte[] buildActionPayload(@Nullable String vehicleId, long actionStartTime) {
+        String cleanId = (vehicleId != null) ? vehicleId.trim() : "";
+        String wireValue = cleanId + "|" + actionStartTime;
+        return wireValue.getBytes(StandardCharsets.UTF_8);
     }
 }

@@ -19,6 +19,7 @@ public class AddVehicleModeBottomSheet extends BottomSheetDialogFragment {
 
     public interface Listener {
         void onOwnerClaimSelected();
+        void onAddTrustedUserSelected();
     }
 
     @Nullable
@@ -46,14 +47,17 @@ public class AddVehicleModeBottomSheet extends BottomSheetDialogFragment {
         View cardOwnerClaim = view.findViewById(R.id.card_owner_claim);
         View cardAddTrustedUser = view.findViewById(R.id.card_add_trusted_user);
 
-        cardAddTrustedUser.setEnabled(false);
-        cardAddTrustedUser.setClickable(false);
-        cardAddTrustedUser.setAlpha(0.45f);
-
         cardOwnerClaim.setOnClickListener(v -> {
             dismiss();
             if (listener != null) {
                 listener.onOwnerClaimSelected();
+            }
+        });
+
+        cardAddTrustedUser.setOnClickListener(v -> {
+            dismiss();
+            if (listener != null) {
+                listener.onAddTrustedUserSelected();
             }
         });
     }

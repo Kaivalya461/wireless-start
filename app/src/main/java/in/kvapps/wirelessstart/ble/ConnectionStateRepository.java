@@ -137,4 +137,8 @@ public class ConnectionStateRepository {
         public long getConnectedAtTime() { return connectedAtTime; }
         public int getRssi() { return rssi; }
     }
+
+    public void clearAll() {
+        stateMap.clear();
+    }
 }

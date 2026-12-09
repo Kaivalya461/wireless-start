@@ -26,8 +26,6 @@ public class AccountAccessRepository {
         void onResult(@Nullable T result);
     }
 
-    private static volatile AccountAccessRepository instance;
-
     private final AccountAccessDao accountAccessDao;
     private final ExecutorService executorService;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -42,8 +40,8 @@ public class AccountAccessRepository {
 
     // --- Private Synchronous / Background-thread calls ---
 
-    public AccountAccessEntity getActiveAccount() {
-        return accountAccessDao.getActiveAccount();
+    public AccountAccessEntity getOwnerAccount() {
+        return accountAccessDao.getOwnerAccount();
     }
 
     private void upsertSync(AccountAccessEntity entity) {
@@ -56,9 +54,9 @@ public class AccountAccessRepository {
 
     // --- Asynchronous / Off-main-thread helpers ---
 
-    public void getActiveAccountAsync(@NonNull Callback<AccountAccessEntity> callback) {
+    public void getOwnerAccountAsync(@NonNull Callback<AccountAccessEntity> callback) {
         executorService.execute(() -> {
-            AccountAccessEntity account = getActiveAccount();
+            AccountAccessEntity account = getOwnerAccount();
             mainHandler.post(() -> callback.onResult(account));
         });
     }

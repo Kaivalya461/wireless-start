@@ -23,7 +23,9 @@ import in.kvapps.wirelessstart.dto.VehicleEventData;
 import in.kvapps.wirelessstart.enums.VehicleEventType;
 import in.kvapps.wirelessstart.repository.CommandEventRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
+import in.kvapps.wirelessstart.shared.enums.CommandSource;
 import in.kvapps.wirelessstart.shared.enums.VehicleNearbyEvent;
+import in.kvapps.wirelessstart.shared.model.ActionResultPayload;
 import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
 import in.kvapps.wirelessstart.util.FeedbackUtils;
 import in.kvapps.wirelessstart.util.WearSyncUtils;
@@ -107,13 +109,16 @@ public class WearSyncManager implements VehicleEventRepository.VehicleEventListe
 
     @Override
     public void onCommandEvent(@NonNull String macAddress,
-                               @Nullable String command,
-                               @Nullable String result) {
+                               @NonNull String command,
+                               @NonNull String result,
+                               long commandLogId,
+                               long commandStartTime,
+                               CommandSource commandSource) {
         if (preferenceManager == null || !preferenceManager.isWatchSyncEnabled()) {
             return;
         }
 
-        sendActionResponseToWatchAsync(macAddress, command, result);
+        sendActionResponseToWatchAsync(macAddress, command, result, commandLogId, commandStartTime, commandSource);
     }
 
     private static String formatTimestamp(long epochMs) {
@@ -139,8 +144,7 @@ public class WearSyncManager implements VehicleEventRepository.VehicleEventListe
                     vehicleName,
                     event,
                     rssi,
-                    isConnected,
-                    null
+                    isConnected
             );
 
             FeedbackUtils.sendVehicleNearbyToWatch(context, payload);
@@ -148,8 +152,11 @@ public class WearSyncManager implements VehicleEventRepository.VehicleEventListe
     }
 
     private void sendActionResponseToWatchAsync(@NonNull String macAddress,
-                                                @Nullable String command,
-                                                @Nullable String result) {
+                                                @NonNull String command,
+                                                @NonNull String result,
+                                                long commandLogId,
+                                                long commandStartTime,
+                                                CommandSource commandSource) {
         if (vehicleRepository == null) {
             return;
         }
@@ -158,19 +165,17 @@ public class WearSyncManager implements VehicleEventRepository.VehicleEventListe
             String vehicleId = vehicle != null ? vehicle.getId() : "";
             String vehicleName = vehicle != null ? vehicle.getName() : macAddress;
 
-            VehicleNearbyPayload.ActionResult actionResult =
-                    new VehicleNearbyPayload.ActionResult(command, result);
-
-            VehicleNearbyPayload payload = new VehicleNearbyPayload(
+            ActionResultPayload payload = new ActionResultPayload(
+                    commandLogId,
+                    commandStartTime,
+                    command,
+                    result,
                     vehicleId,
                     vehicleName,
-                    VehicleNearbyEvent.ACTION_RESPONSE,
-                    -999,
-                    true,
-                    actionResult
+                    commandSource
             );
 
-            FeedbackUtils.sendVehicleNearbyToWatch(context, payload);
+            FeedbackUtils.sendActionResultToWatch(context, payload);
         });
     }
 }

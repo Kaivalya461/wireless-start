@@ -1,4 +1,4 @@
-package in.kvapps.wirelessstart;
+package in.kvapps.wirelessstart.ui;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -7,14 +7,14 @@ import java.util.Collections;
 import java.util.List;
 
 import in.kvapps.wirelessstart.model.OwnerProfile;
-import in.kvapps.wirelessstart.model.VehicleAccessItem;
+import in.kvapps.wirelessstart.model.VehicleAccessListItemProjection;
 
 public class AccountAccessUiState {
 
     @Nullable
     private final OwnerProfile owner;
     @NonNull
-    private final List<VehicleAccessItem> vehicles;
+    private final List<VehicleAccessListItemProjection> vehicles;
     private final boolean isOnline;
     private final boolean isRestoring;
     @Nullable
@@ -22,7 +22,7 @@ public class AccountAccessUiState {
     private final boolean signOutCompleted;
 
     public AccountAccessUiState(@Nullable OwnerProfile owner,
-                                @NonNull List<VehicleAccessItem> vehicles,
+                                @NonNull List<VehicleAccessListItemProjection> vehicles,
                                 boolean isOnline,
                                 boolean isRestoring,
                                 @Nullable String toastMessage,
@@ -47,7 +47,7 @@ public class AccountAccessUiState {
     }
 
     public AccountAccessUiState withData(@Nullable OwnerProfile newOwner,
-                                         @NonNull List<VehicleAccessItem> newVehicles) {
+                                         @NonNull List<VehicleAccessListItemProjection> newVehicles) {
         return new AccountAccessUiState(
                 newOwner,
                 newVehicles,
@@ -122,7 +122,7 @@ public class AccountAccessUiState {
     }
 
     @NonNull
-    public List<VehicleAccessItem> getVehicles() {
+    public List<VehicleAccessListItemProjection> getVehicles() {
         return vehicles;
     }
 

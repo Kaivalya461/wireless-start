@@ -31,6 +31,7 @@ import in.kvapps.wirelessstart.BuildConfig;
 import in.kvapps.wirelessstart.MainActivity;
 import in.kvapps.wirelessstart.R;
 import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.model.ActionResultPayload;
 import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
 
 public class FeedbackUtils {
@@ -111,6 +112,19 @@ public class FeedbackUtils {
         byte[] payload = GSON.toJson(payloadObj).getBytes(StandardCharsets.UTF_8);
         sendMessageToConnectedNodes(context, Constants.VEHICLE_NEARBY_EVENT_PATH, payload);
     }
+
+    public static void sendActionResultToWatch(Context context, ActionResultPayload payloadObj) {
+        if (context == null || payloadObj == null) return;
+
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, "sendActionResultToWatch triggered, vehicleName: "
+                    + payloadObj.vehicleName());
+        }
+
+        byte[] payload = GSON.toJson(payloadObj).getBytes(StandardCharsets.UTF_8);
+        sendMessageToConnectedNodes(context, Constants.ACTION_RESULT_EVENT_PATH, payload);
+    }
+
 
     public static void showConnectionNotification(Context context, boolean isConnected, long uptimeMillis,
                                                   boolean isAppInForeground) {

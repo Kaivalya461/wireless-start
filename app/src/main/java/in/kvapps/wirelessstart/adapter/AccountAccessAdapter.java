@@ -3,18 +3,26 @@ package in.kvapps.wirelessstart.adapter;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.RecyclerView;
+
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.materialswitch.MaterialSwitch;
 
 import java.util.ArrayList;
 import java.util.List;
 
 import in.kvapps.wirelessstart.R;
-import in.kvapps.wirelessstart.model.VehicleAccessItem;
+import in.kvapps.wirelessstart.enums.AuthRole;
+import in.kvapps.wirelessstart.enums.ItemKind;
+import in.kvapps.wirelessstart.model.VehicleAccessListItemProjection;
+import in.kvapps.wirelessstart.util.UiUtils;
 
 public class AccountAccessAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
@@ -26,23 +34,35 @@ public class AccountAccessAdapter extends RecyclerView.Adapter<RecyclerView.View
     }
 
     public interface OnVehicleClickListener {
-        void onVehicleClick(VehicleAccessItem item);
+        void onVehicleClick(@NonNull VehicleAccessListItemProjection item);
     }
 
-    private final List<VehicleAccessItem> vehicles = new ArrayList<>();
-    private final OnAddNewVehicleClickListener addListener;
-    private final OnVehicleClickListener vehicleClickListener;
-
-    public AccountAccessAdapter(OnAddNewVehicleClickListener addListener) {
-        this(addListener, null);
+    public interface OnInviteActionListener {
+        void onAcceptClick(@NonNull VehicleAccessListItemProjection item);
+        void onDeclineClick(@NonNull VehicleAccessListItemProjection item);
     }
 
-    public AccountAccessAdapter(OnAddNewVehicleClickListener addListener, OnVehicleClickListener vehicleClickListener) {
+    public interface OnVehicleActiveToggleListener {
+        void onVehicleActiveChanged(@NonNull VehicleAccessListItemProjection item, boolean isActive);
+    }
+
+    private final List<VehicleAccessListItemProjection> vehicles = new ArrayList<>();
+    @Nullable private final OnAddNewVehicleClickListener addListener;
+    @Nullable private final OnVehicleClickListener vehicleClickListener;
+    @Nullable private final OnInviteActionListener inviteActionListener;
+    @Nullable private final OnVehicleActiveToggleListener activeToggleListener;
+
+    public AccountAccessAdapter(@Nullable OnAddNewVehicleClickListener addListener,
+                                @Nullable OnVehicleClickListener vehicleClickListener,
+                                @Nullable OnInviteActionListener inviteActionListener,
+                                @Nullable OnVehicleActiveToggleListener activeToggleListener) {
         this.addListener = addListener;
         this.vehicleClickListener = vehicleClickListener;
+        this.inviteActionListener = inviteActionListener;
+        this.activeToggleListener = activeToggleListener;
     }
 
-    public void submitList(List<VehicleAccessItem> items) {
+    public void submitList(@Nullable List<VehicleAccessListItemProjection> items) {
         vehicles.clear();
         if (items != null) {
             vehicles.addAll(items);
@@ -84,51 +104,81 @@ public class AccountAccessAdapter extends RecyclerView.Adapter<RecyclerView.View
 
     class VehicleViewHolder extends RecyclerView.ViewHolder {
         private final TextView txtVehicleName;
-        private final TextView txtVehicleMeta;
-        private final TextView txtAccessStatus;
+        private final TextView txtTapForDetails;
+        private final TextView txtAuthRole;
+        private final MaterialSwitch switchVehicleActive;
+        private final LinearLayout layoutInviteActions;
+        private final MaterialButton btnAcceptInvite;
+        private final MaterialButton btnDeclineInvite;
 
         VehicleViewHolder(@NonNull View itemView) {
             super(itemView);
             txtVehicleName = itemView.findViewById(R.id.txt_vehicle_name);
-            txtVehicleMeta = itemView.findViewById(R.id.txt_vehicle_meta);
-            txtAccessStatus = itemView.findViewById(R.id.txt_access_status);
+            txtTapForDetails = itemView.findViewById(R.id.txt_tap_for_details);
+            txtAuthRole = itemView.findViewById(R.id.txt_access_status);
+            switchVehicleActive = itemView.findViewById(R.id.switch_vehicle_active);
+            layoutInviteActions = itemView.findViewById(R.id.layout_invite_actions);
+            btnAcceptInvite = itemView.findViewById(R.id.btn_accept_invite);
+            btnDeclineInvite = itemView.findViewById(R.id.btn_decline_invite);
         }
 
-        void bind(final VehicleAccessItem item) {
+        void bind(@NonNull final VehicleAccessListItemProjection item) {
             txtVehicleName.setText(item.vehicleName());
-            String meta = item.subtitle();
-            txtVehicleMeta.setText((meta != null && !meta.isEmpty()) ? meta : item.vehicleId());
-            txtAccessStatus.setText(item.status().getLabel());
 
-            int textColorRes;
-            int alpha = switch (item.status()) {
-                case OWNER -> {
-                    textColorRes = R.color.soft_gold;
-                    yield 0x26;
-                }
-                case TRUSTED -> {
-                    textColorRes = R.color.success;
-                    yield 0x22;
-                }
-                case REVOKED -> {
-                    textColorRes = R.color.soft_red;
-                    yield 0x22;
-                }
-                default -> {
-                    textColorRes = R.color.text_secondary;
-                    yield 0x22;
-                }
-            };
+            AuthRole role = item.role();
+            txtAuthRole.setText(role != null ? role.getLabel() : "");
 
-            int color = ContextCompat.getColor(itemView.getContext(), textColorRes);
-            txtAccessStatus.setTextColor(color);
-            if (txtAccessStatus.getBackground() != null) {
-                txtAccessStatus.getBackground().mutate().setTint(ColorUtils.setAlphaComponent(color, alpha));
-            }
+            boolean isActive = item.isActive();
+            boolean isRevoked = role == AuthRole.REVOKED;
+            boolean canToggleActive = !isRevoked && item.kind() == ItemKind.ACCESS;
 
+            txtTapForDetails.setVisibility(
+                    (isActive && item.kind() == ItemKind.ACCESS && role == AuthRole.OWNER)
+                            ? View.VISIBLE
+                            : View.GONE
+            );
+
+            boolean showInviteActions = isActive && (item.kind() == ItemKind.INVITE || role == AuthRole.INVITED);
+            layoutInviteActions.setVisibility(showInviteActions ? View.VISIBLE : View.GONE);
+            btnAcceptInvite.setEnabled(showInviteActions);
+            btnDeclineInvite.setEnabled(showInviteActions);
+
+            UiUtils.applyRoleBadgeStyle(txtAuthRole, role);
+
+            // Visual disabled state for inactive vehicles (keep switch interactive to re-enable)
+            float contentAlpha = isActive ? 1.0f : 0.45f;
+            txtVehicleName.setAlpha(contentAlpha);
+            txtAuthRole.setAlpha(contentAlpha);
+            txtTapForDetails.setAlpha(contentAlpha);
+            layoutInviteActions.setAlpha(contentAlpha);
+
+            switchVehicleActive.setVisibility(canToggleActive ? View.VISIBLE : View.GONE);
+            switchVehicleActive.setOnCheckedChangeListener(null);
+            switchVehicleActive.setChecked(isActive);
+            switchVehicleActive.setEnabled(canToggleActive);
+
+            switchVehicleActive.setOnCheckedChangeListener((buttonView, checked) -> {
+                if (activeToggleListener != null) {
+                    activeToggleListener.onVehicleActiveChanged(item, checked);
+                }
+            });
+
+            itemView.setClickable(isActive && !showInviteActions);
             itemView.setOnClickListener(v -> {
-                if (vehicleClickListener != null) {
+                if (isActive && !showInviteActions && vehicleClickListener != null) {
                     vehicleClickListener.onVehicleClick(item);
+                }
+            });
+
+            btnAcceptInvite.setOnClickListener(v -> {
+                if (isActive && inviteActionListener != null) {
+                    inviteActionListener.onAcceptClick(item);
+                }
+            });
+
+            btnDeclineInvite.setOnClickListener(v -> {
+                if (isActive && inviteActionListener != null) {
+                    inviteActionListener.onDeclineClick(item);
                 }
             });
         }

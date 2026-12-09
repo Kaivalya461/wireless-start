@@ -16,6 +16,8 @@ import com.google.android.gms.wearable.DataMapItem;
 import com.google.android.gms.wearable.MessageEvent;
 import com.google.android.gms.wearable.WearableListenerService;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -27,6 +29,7 @@ import in.kvapps.wirelessstart.ble.BleDeviceSession;
 import in.kvapps.wirelessstart.ble.BleForegroundService;
 import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.data.PreferenceManager;
+import in.kvapps.wirelessstart.dto.CmdRequestDto;
 import in.kvapps.wirelessstart.enums.CommandActionType;
 import in.kvapps.wirelessstart.model.CommandLogEntity;
 import in.kvapps.wirelessstart.model.Vehicle;
@@ -34,9 +37,12 @@ import in.kvapps.wirelessstart.model.VehicleSettings;
 import in.kvapps.wirelessstart.repository.CommandLogsRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
 import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.enums.CommandSource;
+import in.kvapps.wirelessstart.shared.model.CommandLogUpsertEventPayload;
 import in.kvapps.wirelessstart.util.AppLogger;
 import in.kvapps.wirelessstart.util.FeedbackUtils;
 import in.kvapps.wirelessstart.util.VehicleUtils;
+import in.kvapps.wirelessstart.util.WearSyncUtils;
 
 // Listener to consume messages and data items sent by the Wear app
 @AndroidEntryPoint
@@ -70,26 +76,33 @@ public class WearMessageListenerService extends WearableListenerService {
         String path = messageEvent.getPath();
         Log.d(TAG, "Received watch route path: " + path);
 
-        String vehicleId = parseVehicleId(messageEvent.getData());
+        WearSyncUtils.ParsedActionPayload parsed = WearSyncUtils.parseActionPayload(messageEvent.getData());
+        String vehicleId = parsed.vehicleId();
+        long actionStartTime = parsed.actionStartTime();
 
         if (Constants.START_PATH.equals(path)) {
-            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] Explicit START path received. vehicleId=" + vehicleId);
-            handleControlPath(CommandActionType.PRIMARY, vehicleId, false);
+            AppLogger.logToDatabaseAndLogcat(this, TAG,
+                    "[WATCH] Explicit START path received. vehicleId=" + vehicleId + ", actionStartTime=" + actionStartTime);
+            handleControlPath(CommandActionType.PRIMARY, vehicleId, false, actionStartTime);
         } else if (Constants.STOP_PATH.equals(path)) {
-            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] Explicit STOP path received. vehicleId=" + vehicleId);
-            handleControlPath(CommandActionType.SECONDARY, vehicleId, false);
+            AppLogger.logToDatabaseAndLogcat(this, TAG,
+                    "[WATCH] Explicit STOP path received. vehicleId=" + vehicleId + ", actionStartTime=" + actionStartTime);
+            handleControlPath(CommandActionType.SECONDARY, vehicleId, false, actionStartTime);
         } else if (Constants.FLIP_FLOP_PATH.equals(path)) {
-            handleControlPath(null, vehicleId, true);
+            handleControlPath(null, vehicleId, true, actionStartTime);
+        } else if (Constants.COMMAND_LOG_UPSERT_PATH.equals(path)) {
+            Optional<CommandLogUpsertEventPayload> incomingPayloadOpt = WearSyncUtils.parseCommandLogUpsertEventPayload(messageEvent.getData());
+            incomingPayloadOpt.ifPresent(
+                    this::handleCommandLogUpsertEntry
+            );
         }
     }
 
-    @Nullable
-    private String parseVehicleId(@Nullable byte[] data) {
-        if (data == null || data.length == 0) {
-            return null;
+    private void handleCommandLogUpsertEntry(CommandLogUpsertEventPayload payload) {
+        Log.i("Elapsed Time Check (WATCH Event)", "timeTaken -> " + payload.timeTaken() + ", payload.commandLogId() -> " + payload.commandLogId());
+        if (payload.timeTaken() != null) {
+            commandLogsRepository.updateTimeTakenAsync(payload.commandLogId(), payload.timeTaken());
         }
-        String parsed = new String(data, java.nio.charset.StandardCharsets.UTF_8).trim();
-        return parsed.isEmpty() ? null : parsed;
     }
 
     @Override
@@ -116,7 +129,7 @@ public class WearMessageListenerService extends WearableListenerService {
 
     // --- Watch Command Execution ---
 
-    private void handleControlPath(@Nullable CommandActionType explicitAction, @Nullable String vehicleId, boolean isFlipFlop) {
+    private void handleControlPath(@Nullable CommandActionType explicitAction, @Nullable String vehicleId, boolean isFlipFlop, long actionStartTime) {
         wearExecutor.execute(() -> {
             Vehicle selectedVehicle = loadSelectedVehicleSync(vehicleId);
             if (selectedVehicle == null) {
@@ -134,7 +147,7 @@ public class WearMessageListenerService extends WearableListenerService {
                 return;
             }
 
-            mainHandler.post(() -> dispatchWatchCommand(mac, actionToRun));
+            mainHandler.post(() -> dispatchWatchCommand(mac, actionToRun, actionStartTime));
         });
     }
 
@@ -151,13 +164,15 @@ public class WearMessageListenerService extends WearableListenerService {
         return lastWasPrimary ? CommandActionType.SECONDARY : CommandActionType.PRIMARY;
     }
 
-    private void dispatchWatchCommand(@NonNull String mac, @NonNull CommandActionType action) {
-        bleCommandManager.sendCommand(
+    private void dispatchWatchCommand(@NonNull String mac, @NonNull CommandActionType action, long actionStartedAt) {
+        bleCommandManager.sendCommand(new CmdRequestDto(
                 mac,
                 action,
+                false,
                 resultPayload -> FeedbackUtils.sendCmdResultAckToWatch(this, resultPayload.getResult()),
-                true
-        );
+                actionStartedAt,
+                CommandSource.WATCH
+        ));
 
         if (preferenceManager != null && preferenceManager.isForegroundServiceEnabled()) {
             Intent serviceIntent = new Intent(this, BleForegroundService.class);

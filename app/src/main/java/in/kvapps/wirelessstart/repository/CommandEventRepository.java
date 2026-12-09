@@ -9,6 +9,8 @@ import java.util.concurrent.CopyOnWriteArraySet;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
+import in.kvapps.wirelessstart.shared.enums.CommandSource;
+
 // Maintains Vehicle Command Events -> START, STOP engine, LOCK/UNLOCK
 @Singleton
 public class CommandEventRepository {
@@ -17,8 +19,11 @@ public class CommandEventRepository {
 
     public interface CommandEventListener {
         void onCommandEvent(@NonNull String macAddress,
-                            @Nullable String command,
-                            @Nullable String result);
+                            @NonNull String command,
+                            @NonNull String result,
+                            long commandLogId,
+                            long commandStartTime,
+                            CommandSource commandSource);
     }
 
     @Inject
@@ -38,15 +43,18 @@ public class CommandEventRepository {
     }
 
     public void emitCommandEvent(@NonNull String macAddress,
-                                 @Nullable String command,
-                                 @Nullable String result) {
-        if (macAddress == null || macAddress.trim().isEmpty()) {
+                                 @NonNull String command,
+                                 @NonNull String result,
+                                 long commandLogId,
+                                 long commandStartTime,
+                                 CommandSource commandSource) {
+        if (macAddress.trim().isEmpty()) {
             return;
         }
 
         for (CommandEventListener listener : listeners) {
             try {
-                listener.onCommandEvent(macAddress, command, result);
+                listener.onCommandEvent(macAddress, command, result, commandLogId, commandStartTime, commandSource);
             } catch (Exception ignored) {
             }
         }

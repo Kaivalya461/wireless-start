@@ -80,8 +80,8 @@ public class VehicleRepository {
         dbExecutor.execute(() -> postResult(callback, getVehicleByMac(macAddress)));
     }
 
-    public void getAllTargetMacAddressesAsync(@NonNull Callback<List<String>> callback) {
-        dbExecutor.execute(() -> postResult(callback, getAllTargetMacAddresses()));
+    public void getAllActiveTargetMacAddressesAsync(@NonNull Callback<List<String>> callback) {
+        dbExecutor.execute(() -> postResult(callback, getAllActiveTargetMacAddresses()));
     }
 
     public void addVehicleWithSettingsAsync(
@@ -141,6 +141,11 @@ public class VehicleRepository {
         });
     }
 
+    @NonNull
+    public LiveData<List<Vehicle>> observeAllVehicles() {
+        return db.vehicleDao().observeAllVehicles();
+    }
+
     /**
      * Fetches a specific vehicle by its ID.
      */
@@ -176,8 +181,8 @@ public class VehicleRepository {
         return db.vehicleDao().getVehicleByMac(macAddress);
     }
 
-    public List<String> getAllTargetMacAddresses() {
-        List<String> macs = db.vehicleDao().getAllMacAddresses();
+    public List<String> getAllActiveTargetMacAddresses() {
+        List<String> macs = db.vehicleDao().getAllActiveMacAddresses();
         // Fallback to build config if the database is completely empty
         if (macs.isEmpty() && BuildConfig.ESP32_MAC != null) {
             macs.add(BuildConfig.ESP32_MAC);
@@ -258,14 +263,14 @@ public class VehicleRepository {
     }
 
     /**
-     * Fetches all vehicle MAC addresses mapped to their respective connect RSSI thresholds.
+     * Fetches all active vehicle MAC addresses mapped to their respective connect RSSI thresholds.
      * Fallbacks to BuildConfig.ESP32_MAC if no vehicles exist.
      */
     public Map<String, Integer> getConnectThresholdMap() {
         Map<String, Integer> thresholdMap = new HashMap<>();
 
         // Single database query fetching vehicles and settings together
-        List<VehicleWithSettings> vehiclesWithSettings = db.vehicleDao().getAllVehiclesWithSettings();
+        List<VehicleWithSettings> vehiclesWithSettings = db.vehicleDao().getAllActiveVehiclesWithSettings();
 
         if (vehiclesWithSettings != null) {
             for (VehicleWithSettings vws : vehiclesWithSettings) {
@@ -363,6 +368,32 @@ public class VehicleRepository {
                 saveVehicleConfigSettings(vehicleId, startEn, stopEn, powerEn, supportsAck);
                 setInitialConfigComplete(vehicleId, initialConfigComplete);
             });
+            if (onComplete != null) {
+                mainHandler.post(onComplete);
+            }
+        });
+    }
+
+    public void clearAllVehicles() {
+        db.vehicleDao().deleteAllVehicles(); // adjust to match VehicleDao's method name
+    }
+
+    public void clearAllVehiclesAsync(@Nullable Runnable onComplete) {
+        dbExecutor.execute(() -> {
+            clearAllVehicles();
+            if (onComplete != null) {
+                mainHandler.post(onComplete);
+            }
+        });
+    }
+
+    public void setVehicleActive(@NonNull String vehicleId, boolean active) {
+        db.vehicleDao().setVehicleActive(vehicleId, active);
+    }
+
+    public void setVehicleActiveAsync(@NonNull String vehicleId, boolean active, @Nullable Runnable onComplete) {
+        dbExecutor.execute(() -> {
+            setVehicleActive(vehicleId, active);
             if (onComplete != null) {
                 mainHandler.post(onComplete);
             }

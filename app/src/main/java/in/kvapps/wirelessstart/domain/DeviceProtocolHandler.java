@@ -19,6 +19,7 @@ import in.kvapps.wirelessstart.ble.BleDeviceSession;
 import in.kvapps.wirelessstart.ble.VehicleEventRepository;
 import in.kvapps.wirelessstart.ble.security.BleAuthCoordinator;
 import in.kvapps.wirelessstart.ble.security.OwnerClaimManager;
+import in.kvapps.wirelessstart.ble.security.TrustedUserProvisionManager;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.dto.VehicleEventData;
 import in.kvapps.wirelessstart.util.WearSyncUtils;
@@ -29,6 +30,7 @@ public class DeviceProtocolHandler {
     private final Context context;
     private final PreferenceManager preferenceManager;
     private final OwnerClaimManager ownerClaimManager;
+    private final TrustedUserProvisionManager trustedUserProvisionManager;
 
     @Nullable
     private ProtocolListener listener;
@@ -40,15 +42,18 @@ public class DeviceProtocolHandler {
                                      boolean stopEnabled, boolean battEnabled, boolean powerSwitchEnabled,
                                      boolean supportsAck);
         void onPowerStateReceived(String macAddress, boolean isPoweredOn);
+        void onSlotReceived(String macAddress, int slotId, int role);
     }
 
     @Inject
     public DeviceProtocolHandler(@ApplicationContext Context context,
                                  PreferenceManager preferenceManager,
-                                 OwnerClaimManager ownerClaimManager) {
+                                 OwnerClaimManager ownerClaimManager,
+                                 TrustedUserProvisionManager trustedUserProvisionManager) {
         this.context = context.getApplicationContext();
         this.preferenceManager = preferenceManager;
         this.ownerClaimManager = ownerClaimManager;
+        this.trustedUserProvisionManager = trustedUserProvisionManager;
     }
 
     public void setListener(@NonNull ProtocolListener listener) {
@@ -107,7 +112,7 @@ public class DeviceProtocolHandler {
                 }
             } catch (Exception e) {
                 if (listener != null) {
-                    listener.onProtocolLog("Failed to parse power status payload from " + macAddress);
+                    listener.onProtocolLog("Failed to parse power role payload from " + macAddress);
                 }
             }
             return;
@@ -150,8 +155,30 @@ public class DeviceProtocolHandler {
             return;
         }
 
-        if (ownerClaimManager.hasPendingClaim(macAddress)) {
+        if (payloadString.startsWith("SLOT:")) {
+            try {
+                String[] parts = payloadString.substring(5).trim().split(",");
+                if (parts.length >= 2) {
+                    int slotId = Integer.parseInt(parts[0].trim());
+                    int role = Integer.parseInt(parts[1].trim());
+                    if (listener != null) {
+                        listener.onSlotReceived(macAddress, slotId, role);
+                    }
+                }
+            } catch (NumberFormatException e) {
+                if (listener != null) {
+                    listener.onProtocolLog("Failed to parse slot payload from " + macAddress);
+                }
+            }
+            return;
+        }
+
+        if (ownerClaimManager != null && ownerClaimManager.hasPendingClaim(macAddress)) {
             ownerClaimManager.handleNotification(macAddress, data);
+        }
+
+        if (trustedUserProvisionManager != null && trustedUserProvisionManager.hasPendingProvision(macAddress)) {
+            trustedUserProvisionManager.handleNotification(macAddress, data);
         }
 
         // 3. Handle Binary Telemetry Payload (Voltage: High Byte + Low Byte)

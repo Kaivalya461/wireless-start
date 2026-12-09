@@ -6,12 +6,13 @@ import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import in.kvapps.wirelessstart.shared.model.ActionResultPayload;
 import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
 
 public class NearbyVehicleEventBus {
 
     public interface NearbyVehicleCallbackListener {
-        void onStopPulseEffect(@NonNull VehicleNearbyPayload payload);
+        void onStopPulseEffect(@NonNull ActionResultPayload payload);
         void onEnteredNearby(@NonNull VehicleNearbyPayload payload);
         void onDisconnect(@NonNull VehicleNearbyPayload payload);
     }
@@ -24,7 +25,7 @@ public class NearbyVehicleEventBus {
         listener = l;
     }
 
-    public static void notifyStopPulseEffect(@NonNull VehicleNearbyPayload payload) {
+    public static void notifyStopPulseEffect(@NonNull ActionResultPayload payload) {
         mainHandler.post(() -> {
             NearbyVehicleCallbackListener current = listener;
             if (current != null) {

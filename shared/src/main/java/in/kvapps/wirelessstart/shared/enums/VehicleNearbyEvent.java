@@ -6,6 +6,5 @@ public enum VehicleNearbyEvent {
     DISCONNECT,
     ENTERED_NEARBY,
     EXITED_NEARBY,
-    NEARBY_FAR_AWAY,
-    ACTION_RESPONSE
+    NEARBY_FAR_AWAY
 }

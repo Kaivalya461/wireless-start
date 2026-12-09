@@ -54,6 +54,9 @@ public interface VehicleDao {
     @Query("SELECT macAddress FROM vehicles WHERE macAddress IS NOT NULL AND macAddress != ''")
     List<String> getAllMacAddresses();
 
+    @Query("SELECT macAddress FROM vehicles WHERE is_active = 1 AND macAddress IS NOT NULL AND macAddress != ''")
+    List<String> getAllActiveMacAddresses();
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     void insertVehicle(Vehicle vehicle);
 
@@ -71,9 +74,18 @@ public interface VehicleDao {
     LiveData<List<VehicleWithSettings>> getAllVehiclesWithSettingsLiveData();
 
     @Transaction
-    @Query("SELECT * FROM vehicles")
-    List<VehicleWithSettings> getAllVehiclesWithSettings();
+    @Query("SELECT * FROM vehicles WHERE is_active = 1")
+    List<VehicleWithSettings> getAllActiveVehiclesWithSettings();
 
     @Query("UPDATE vehicles SET initial_config_complete = :complete WHERE id = :vehicleId")
     void setInitialConfigComplete(String vehicleId, boolean complete);
+
+    @Query("SELECT * FROM vehicles ORDER BY name ASC")
+    LiveData<List<Vehicle>> observeAllVehicles();
+
+    @Query("DELETE FROM vehicles")
+    void deleteAllVehicles();
+
+    @Query("UPDATE vehicles SET is_active = :active WHERE id = :vehicleId")
+    void setVehicleActive(@NonNull String vehicleId, boolean active);
 }

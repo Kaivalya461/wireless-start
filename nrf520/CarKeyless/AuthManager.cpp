@@ -216,6 +216,24 @@ bool authClaimOwner(AuthSlot* outSlot) {
     return true;
 }
 
+bool authRollbackPendingClaim() {
+    bool changed = false;
+    for (int i = 0; i < MAX_AUTH_SLOTS; i++) {
+        if (currentConfig.authSlots[i].active) {
+            currentConfig.authSlots[i].active = false;
+            currentConfig.authSlots[i].slotId = 0;
+            currentConfig.authSlots[i].role   = AUTH_ROLE_NONE;
+            memset(currentConfig.authSlots[i].secret, 0, HMAC_KEY_LEN);
+            changed = true;
+        }
+    }
+    authResetSession();
+    if (changed) {
+        saveConfig();
+    }
+    return changed;
+}
+
 bool authAddTrustedUser(AuthSlot* outSlot) {
     if (!authIsOwner()) {
         return false;

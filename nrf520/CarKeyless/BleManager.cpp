@@ -22,6 +22,8 @@ static const uint8_t ACK_STATUS_SUCCESS     = 0x00;
 static const uint8_t ACK_STATUS_FAILED      = 0x81;
 static const uint8_t ACK_STATUS_AUTH_FAILED = 0x82;
 static const uint8_t ACK_STATUS_SLOTS_FULL  = 0x83;
+static const uint8_t ACK_STATUS_UNAUTHORIZED    = 0x84;
+static const uint8_t ACK_STATUS_UNAUTHENTICATED = 0x85;
 
 // BLE Service and Characteristic
 BLEService scooterService(SERVICE_UUID);
@@ -34,6 +36,11 @@ static uint16_t currentConnHandle = BLE_CONN_HANDLE_INVALID;
 static bool unauthDisconnectArmed = false;
 static unsigned long unauthConnectTime = 0;
 static const unsigned long UNAUTH_TIMEOUT_MS = 10000UL;
+
+// First-boot CLAIM_OWNER confirmation window (must receive GET_CONFIG)
+static bool pendingOwnerClaimConfirm = false;
+static unsigned long ownerClaimDeadlineMs = 0;
+static const unsigned long CLAIM_GET_CONFIG_TIMEOUT_MS = 15000UL;
 
 // Config to Lock and set Power Relay OFF on ble disconnect
 bool pendingPowerRelayOff = false;
@@ -50,6 +57,34 @@ String getStoredDeviceName() {
 
 static void disarmUnauthTimeout() {
     unauthDisconnectArmed = false;
+}
+
+static void armOwnerClaimConfirmTimeout() {
+    pendingOwnerClaimConfirm = true;
+    ownerClaimDeadlineMs = millis() + CLAIM_GET_CONFIG_TIMEOUT_MS;
+}
+
+static void disarmOwnerClaimConfirmTimeout() {
+    pendingOwnerClaimConfirm = false;
+}
+
+static void resetUnconfirmedOwnerClaim(const char* reason) {
+    if (!pendingOwnerClaimConfirm) return;
+    pendingOwnerClaimConfirm = false;
+    authRollbackPendingClaim();
+
+    uint16_t hdl = currentConnHandle;
+    bool shouldDisconnect = bleConnected && (hdl != BLE_CONN_HANDLE_INVALID);
+
+    if (Serial) {
+        Serial.print(">>> CLAIM_OWNER reset (");
+        Serial.print(reason);
+        Serial.println("). Device is unclaimed again.");
+    }
+
+    if (shouldDisconnect) {
+        Bluefruit.disconnect(hdl);
+    }
 }
 
 // --- Auth & Provisioning Wire Responses ---
@@ -200,6 +235,7 @@ static bool handleClaimOwner() {
 
     sendSlotProvisioned(&provisioned);
     memset(&provisioned, 0, sizeof(provisioned));
+    armOwnerClaimConfirmTimeout();
     return true;
 }
 
@@ -228,6 +264,7 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
     const char getCfgText[] = "GET_CONFIG";
     const size_t getCfgLen = sizeof(getCfgText) - 1;
     if (length == getCfgLen && memcmp(data, getCfgText, getCfgLen) == 0) {
+        disarmOwnerClaimConfirmTimeout();
         transmitConfigToApp(); // works with unauthenticated
         return;
     }
@@ -254,7 +291,8 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
         if (claimed) {
             disarmUnauthTimeout();
         }
-        sendAppAck(cmdId, seqId, claimed ? ACK_STATUS_SUCCESS : ACK_STATUS_AUTH_FAILED);
+        // No need to send AckStatus in case of CLAIM_OWNER, handleClaimOwner sends it's own notification
+        // sendAppAck(cmdId, seqId, claimed ? ACK_STATUS_SUCCESS : ACK_STATUS_AUTH_FAILED);
         return;
     }
 
@@ -263,7 +301,7 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
         if (Serial) Serial.println(">>> Rejected unauthenticated command.");
         const char* err = "ERR:UNAUTHENTICATED";
         customCharacteristic.notify((const uint8_t*)err, strlen(err));
-        sendAppAck(cmdId, seqId, ACK_STATUS_AUTH_FAILED);
+        sendAppAck(cmdId, seqId, ACK_STATUS_AUTH_FAILED); // Should send UNAUTHENTICATED instead of AUTH_FAILED
         return;
     }
 
@@ -337,6 +375,7 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
 
         case 0x14: // GET CONFIG
             if (command.equals("GET_CONFIG")) {
+                disarmOwnerClaimConfirmTimeout();
                 transmitConfigToApp();
             } else {
                 executionSuccess = false;
@@ -428,9 +467,10 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
 
 void connect_callback(uint16_t conn_handle) {
     BLEConnection* conn = Bluefruit.Connection(conn_handle);
-    
+
     currentConnHandle = conn_handle;
     bleConnected = true;
+    disarmOwnerClaimConfirmTimeout();
     authResetSession();
     pendingPowerRelayOff = false;
 
@@ -443,6 +483,7 @@ void connect_callback(uint16_t conn_handle) {
 void disconnect_callback(uint16_t conn_handle, uint8_t reason) {
     bool wasPowerOn = (digitalRead(POWER_RELAY_PIN) != LOW);
 
+    resetUnconfirmedOwnerClaim("BLE disconnected");
     bleConnected = false;
     currentConnHandle = BLE_CONN_HANDLE_INVALID;
     unauthDisconnectArmed = false;
@@ -575,8 +616,19 @@ void updateAuthTimeout() {
     }
 }
 
+void updateOwnerClaimTimeout() {
+    if (pendingOwnerClaimConfirm && (long)(millis() - ownerClaimDeadlineMs) >= 0) {
+        resetUnconfirmedOwnerClaim("GET_CONFIG timeout");
+        if (bleConnected) {
+            const char* msg = "ERR:CLAIM_TIMEOUT";
+            customCharacteristic.notify((const uint8_t*)msg, strlen(msg));
+        }
+    }
+}
+
 void updateOnDisconnect() {
     updateAuthTimeout();
+    updateOwnerClaimTimeout();
 
     if (pendingPowerRelayOff && (millis() - powerRelayOffTriggerTime >= POWER_RELAY_OFF_DELAY_MS)) {
         pendingPowerRelayOff = false;

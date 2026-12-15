@@ -16,7 +16,8 @@ public record VehicleAccessListItemProjection(@NonNull String vehicleName,
                                               @Nullable String inviteId,
                                               @Nullable String rawStatus,
                                               @Nullable String subtitle,
-                                              boolean isActive) {
+                                              boolean isActive,
+                                              boolean initialConfigComplete) {
 
     /**
      * Primary key / display identifier for list diffing and lookup.
@@ -35,7 +36,8 @@ public record VehicleAccessListItemProjection(@NonNull String vehicleName,
             @NonNull VehicleAccessEntity access,
             @NonNull String vehicleName,
             @NonNull String ownerEmail,
-            boolean isActive
+            boolean isActive,
+            boolean initialConfigComplete
     ) {
         return new VehicleAccessListItemProjection(
                 vehicleName,
@@ -46,7 +48,8 @@ public record VehicleAccessListItemProjection(@NonNull String vehicleName,
                 null,
                 access.getRole(),
                 access.getSubtitle(),
-                isActive
+                isActive,
+                initialConfigComplete
         );
     }
 
@@ -67,7 +70,8 @@ public record VehicleAccessListItemProjection(@NonNull String vehicleName,
                 invite.inviteId,
                 invite.status,
                 null,
-                true
+                true,
+                false
         );
     }
 
@@ -76,6 +80,7 @@ public record VehicleAccessListItemProjection(@NonNull String vehicleName,
         if (this == o) return true;
         if (!(o instanceof VehicleAccessListItemProjection that)) return false;
         return isActive == that.isActive
+                && initialConfigComplete == that.initialConfigComplete
                 && Objects.equals(vehicleName, that.vehicleName)
                 && role == that.role
                 && Objects.equals(ownerEmail, that.ownerEmail)
@@ -97,7 +102,8 @@ public record VehicleAccessListItemProjection(@NonNull String vehicleName,
                 inviteId,
                 rawStatus,
                 subtitle,
-                isActive
+                isActive,
+                initialConfigComplete
         );
     }
 }

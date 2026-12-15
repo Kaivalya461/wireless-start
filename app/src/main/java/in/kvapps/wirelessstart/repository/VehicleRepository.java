@@ -110,8 +110,8 @@ public class VehicleRepository {
     /**
      * Fetches vehicles with settings as LiveData, and enriches them with live BLE connection states.
      */
-    public LiveData<List<VehicleWithSettings>> getAllVehiclesWithSettingsAndLiveState(String tag) {
-        LiveData<List<VehicleWithSettings>> rawLiveData = db.vehicleDao().getAllVehiclesWithSettingsLiveData();
+    public LiveData<List<VehicleWithSettings>> getAllActiveVehiclesWithSettingsAndLiveState(String tag) {
+        LiveData<List<VehicleWithSettings>> rawLiveData = db.vehicleDao().getAllActiveVehiclesWithSettingsLiveData();
 
         return Transformations.map(rawLiveData, vehicleWithSettingsList -> {
             // Enriches the transient fields (isConnected, statusText) on the fly

@@ -6,7 +6,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.SpannableString;
 import android.text.SpannableStringBuilder;
-import android.util.Log;
 import android.view.View;
 import android.widget.ImageButton;
 import android.widget.ScrollView;
@@ -21,7 +20,6 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.text.SimpleDateFormat;
-import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -207,7 +205,7 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
         }
 
         // Observe LiveData from Room and submit list directly to ListAdapter
-        vehicleRepository.getAllVehiclesWithSettingsAndLiveState(TAG).observe(this, savedList -> {
+        vehicleRepository.getAllActiveVehiclesWithSettingsAndLiveState(TAG).observe(this, savedList -> {
             vehicleAdapter.submitList(savedList);
         });
 

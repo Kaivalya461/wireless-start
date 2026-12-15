@@ -32,12 +32,15 @@ public final class VehicleAccessProjectionMapper {
                     ? vehicle.getName()
                     : "";
             boolean isActive = vehicle != null && vehicle.isActive();
+            String ownerEmail = access.getOwnerEmail() != null ? access.getOwnerEmail() : "";
+            boolean initialConfigComplete = vehicle != null && vehicle.isInitialConfigComplete();
 
             VehicleAccessListItemProjection item = VehicleAccessListItemProjection.fromVehicleAccess(
                     access,
                     vehicleName,
-                    access.getUserEmail(),
-                    isActive
+                    ownerEmail,
+                    isActive,
+                    initialConfigComplete
             );
             mergedByName.put(item.getPrimaryKey(), item);
         }

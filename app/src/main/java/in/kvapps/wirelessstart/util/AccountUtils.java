@@ -24,9 +24,9 @@ public class AccountUtils {
     public static boolean showOwnerDetails(ItemKind itemKind, AuthRole authRole) {
         boolean show = ItemKind.INVITE.equals(itemKind);
 
-//        if (allowedShowOwnerDetailsRoles.contains(authRole)) {
-//            show = true;
-//        }
+        if (allowedShowOwnerDetailsRoles.contains(authRole)) {
+            show = true;
+        }
 
         return show;
     }

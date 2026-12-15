@@ -8,8 +8,6 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
-import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.button.MaterialButton;
@@ -107,6 +105,7 @@ public class AccountAccessAdapter extends RecyclerView.Adapter<RecyclerView.View
         private final TextView txtVehicleName;
         private final TextView txtOwnerInfo;
         private final TextView txtTapForDetails;
+        private final TextView txtAccessError;
         private final TextView txtAuthRole;
         private final MaterialSwitch switchVehicleActive;
         private final LinearLayout layoutInviteActions;
@@ -118,6 +117,7 @@ public class AccountAccessAdapter extends RecyclerView.Adapter<RecyclerView.View
             txtVehicleName = itemView.findViewById(R.id.txt_vehicle_name);
             txtOwnerInfo = itemView.findViewById(R.id.txt_owner_info);
             txtTapForDetails = itemView.findViewById(R.id.txt_tap_for_details);
+            txtAccessError = itemView.findViewById(R.id.txt_access_error);
             txtAuthRole = itemView.findViewById(R.id.txt_access_status);
             switchVehicleActive = itemView.findViewById(R.id.switch_vehicle_active);
             layoutInviteActions = itemView.findViewById(R.id.layout_invite_actions);
@@ -131,12 +131,16 @@ public class AccountAccessAdapter extends RecyclerView.Adapter<RecyclerView.View
             AuthRole role = item.role();
             txtAuthRole.setText(role != null ? role.getLabel() : "");
 
+            boolean isAccessItem = item.kind() == ItemKind.ACCESS;
+            boolean isConfigComplete = !isAccessItem || item.initialConfigComplete();
             boolean isActive = item.isActive();
             boolean isRevoked = role == AuthRole.REVOKED;
-            boolean canToggleActive = !isRevoked && item.kind() == ItemKind.ACCESS;
+            boolean canToggleActive = isConfigComplete && !isRevoked && isAccessItem;
+
+            txtAccessError.setVisibility(isConfigComplete ? View.GONE : View.VISIBLE);
 
             txtTapForDetails.setVisibility(
-                    (isActive && item.kind() == ItemKind.ACCESS && role == AuthRole.OWNER)
+                    (isConfigComplete && isActive && isAccessItem && role == AuthRole.OWNER)
                             ? View.VISIBLE
                             : View.GONE
             );
@@ -153,28 +157,32 @@ public class AccountAccessAdapter extends RecyclerView.Adapter<RecyclerView.View
 
             UiUtils.applyRoleBadgeStyle(txtAuthRole, role);
 
-            // Visual disabled state for inactive vehicles (keep switch interactive to re-enable)
-            float contentAlpha = isActive ? 1.0f : 0.45f;
+            // Disable entire card when initial setup is incomplete (ACCESS items only); otherwise dim only when inactive
+            float contentAlpha = !isConfigComplete ? 0.38f : (isActive ? 1.0f : 0.45f);
             txtVehicleName.setAlpha(contentAlpha);
             txtOwnerInfo.setAlpha(contentAlpha);
             txtAuthRole.setAlpha(contentAlpha);
             txtTapForDetails.setAlpha(contentAlpha);
             layoutInviteActions.setAlpha(contentAlpha);
+            switchVehicleActive.setAlpha(isConfigComplete ? 1.0f : 0.38f);
+            txtAccessError.setAlpha(1.0f);
 
-            switchVehicleActive.setVisibility(canToggleActive ? View.VISIBLE : View.GONE);
+            switchVehicleActive.setVisibility((!isRevoked && isAccessItem) ? View.VISIBLE : View.GONE);
             switchVehicleActive.setOnCheckedChangeListener(null);
             switchVehicleActive.setChecked(isActive);
             switchVehicleActive.setEnabled(canToggleActive);
 
             switchVehicleActive.setOnCheckedChangeListener((buttonView, checked) -> {
-                if (activeToggleListener != null) {
+                if (isConfigComplete && activeToggleListener != null) {
                     activeToggleListener.onVehicleActiveChanged(item, checked);
                 }
             });
 
-            itemView.setClickable(isActive && !showInviteActions);
+            boolean canClickCard = isConfigComplete && isActive && !showInviteActions;
+            itemView.setEnabled(isConfigComplete);
+            itemView.setClickable(canClickCard);
             itemView.setOnClickListener(v -> {
-                if (isActive && !showInviteActions && vehicleClickListener != null) {
+                if (canClickCard && vehicleClickListener != null) {
                     vehicleClickListener.onVehicleClick(item);
                 }
             });

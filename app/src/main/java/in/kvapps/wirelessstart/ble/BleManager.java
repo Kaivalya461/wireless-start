@@ -192,7 +192,7 @@ public class BleManager {
         if (bleScanManager.isScanning()) {
             bleScanManager.stopScan();
         }
-        mainHandler.postDelayed(this::startMultiVehicleScan, 100L);
+        mainHandler.postDelayed(this::startMultiVehicleScan, 70L);
     }
 
     public void startMultiVehicleScan() {

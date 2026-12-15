@@ -21,10 +21,13 @@ import javax.inject.Singleton;
 import dagger.hilt.android.qualifiers.ApplicationContext;
 import in.kvapps.wirelessstart.BuildConfig;
 import in.kvapps.wirelessstart.db.AppDatabase;
+import in.kvapps.wirelessstart.dto.VehicleInitialConfigDto;
+import in.kvapps.wirelessstart.dto.VehicleSettingsFirestoreDto;
 import in.kvapps.wirelessstart.enums.VehicleControlType;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleSettings;
 import in.kvapps.wirelessstart.model.VehicleWithSettings;
+import in.kvapps.wirelessstart.shared.constant.VehicleSettingConstants;
 import in.kvapps.wirelessstart.util.VehicleUtils;
 
 @Singleton
@@ -80,37 +83,12 @@ public class VehicleRepository {
         dbExecutor.execute(() -> postResult(callback, getVehicleByMac(macAddress)));
     }
 
+    public void getAllTargetMacAddressesAsync(@NonNull Callback<List<String>> callback) {
+        dbExecutor.execute(() -> postResult(callback, getAllTargetMacAddresses()));
+    }
+
     public void getAllActiveTargetMacAddressesAsync(@NonNull Callback<List<String>> callback) {
         dbExecutor.execute(() -> postResult(callback, getAllActiveTargetMacAddresses()));
-    }
-
-    public void addVehicleWithSettingsAsync(
-            @NonNull String name,
-            @NonNull String mac,
-            int defaultStartMs,
-            int defaultStopMs,
-            @Nullable Callback<String> callback
-    ) {
-        dbExecutor.execute(() -> {
-            String id = addVehicleWithSettings(name, mac, defaultStartMs, defaultStopMs);
-            postResult(callback, id);
-        });
-    }
-
-    public void saveVehicleConfigSettingsAsync(
-            @NonNull String vehicleId,
-            boolean startEn,
-            boolean stopEn,
-            boolean powerEn,
-            boolean supportsAck,
-            @Nullable Runnable onComplete
-    ) {
-        dbExecutor.execute(() -> {
-            saveVehicleConfigSettings(vehicleId, startEn, stopEn, powerEn, supportsAck);
-            if (onComplete != null) {
-                mainHandler.post(onComplete);
-            }
-        });
     }
 
     // ==========================================
@@ -181,6 +159,10 @@ public class VehicleRepository {
         return db.vehicleDao().getVehicleByMac(macAddress);
     }
 
+    public List<String> getAllTargetMacAddresses() {
+        return db.vehicleDao().getAllMacAddresses();
+    }
+
     public List<String> getAllActiveTargetMacAddresses() {
         List<String> macs = db.vehicleDao().getAllActiveMacAddresses();
         // Fallback to build config if the database is completely empty
@@ -197,24 +179,6 @@ public class VehicleRepository {
         return db.vehicleSettingsDao().getSettingsForVehicle(vehicleId);
     }
 
-    // Handles adding vehicle + default settings together cleanly
-    private String addVehicleWithSettings(String name, String mac, int defaultStartMs, int defaultStopMs) {
-        String vehicleId = String.valueOf(System.currentTimeMillis());
-
-        Vehicle vehicle = new Vehicle(vehicleId, name, mac);
-
-        // If this is the very first vehicle being added, make it default automatically
-        boolean isFirstVehicle = db.vehicleDao().getVehicleCount() == 0;
-        vehicle.setDefault(isFirstVehicle);
-
-        db.vehicleDao().insertVehicle(vehicle);
-
-        VehicleSettings settings = new VehicleSettings(vehicleId, defaultStartMs, defaultStopMs);
-        db.vehicleSettingsDao().insertSettings(settings);
-
-        return vehicleId;
-    }
-
     // Handles updating vehicle settings
     public void saveVehicleSettings(String vehicleId, int startMs, int stopMs, int connectRssiThreshold, int disconnectRssiThreshold) {
         VehicleSettings settings = db.vehicleSettingsDao().getSettingsForVehicle(vehicleId);
@@ -226,20 +190,6 @@ public class VehicleRepository {
             settings.setStopPulseDuration(stopMs);
             settings.setConnectRssiThreshold(connectRssiThreshold);
             settings.setDisconnectRssiThreshold(disconnectRssiThreshold);
-            db.vehicleSettingsDao().updateSettings(settings);
-        }
-    }
-
-    private void saveVehicleConfigSettings(String vehicleId, boolean startEn, boolean stopEn, boolean powerEn, boolean supportsAck) {
-        VehicleSettings settings = db.vehicleSettingsDao().getSettingsForVehicle(vehicleId);
-        if (settings != null) {
-            settings.setStartEngineEnabled(startEn);
-            settings.setStopEngineEnabled(stopEn);
-            settings.setPowerSwitchEnabled(powerEn);
-            if (powerEn) {
-                settings.setControlType(VehicleControlType.LOCK_UNLOCK.name());
-            }
-            settings.setSupportsAck(supportsAck);
             db.vehicleSettingsDao().updateSettings(settings);
         }
     }
@@ -354,26 +304,6 @@ public class VehicleRepository {
         db.vehicleDao().setInitialConfigComplete(vehicleId, complete);
     }
 
-    public void saveVehicleConfigAndUpdateInitialConfigCompleteAsync(
-            @NonNull String vehicleId,
-            boolean startEn,
-            boolean stopEn,
-            boolean powerEn,
-            boolean supportsAck,
-            boolean initialConfigComplete,
-            @Nullable Runnable onComplete
-    ) {
-        dbExecutor.execute(() -> {
-            db.runInTransaction(() -> {
-                saveVehicleConfigSettings(vehicleId, startEn, stopEn, powerEn, supportsAck);
-                setInitialConfigComplete(vehicleId, initialConfigComplete);
-            });
-            if (onComplete != null) {
-                mainHandler.post(onComplete);
-            }
-        });
-    }
-
     public void clearAllVehicles() {
         db.vehicleDao().deleteAllVehicles(); // adjust to match VehicleDao's method name
     }
@@ -398,5 +328,108 @@ public class VehicleRepository {
                 mainHandler.post(onComplete);
             }
         });
+    }
+
+    public void addVehicleWithSettingsAsync(
+            @NonNull String vehicleName,
+            @NonNull String vehicleMac,
+            @Nullable VehicleInitialConfigDto configDto,
+            @Nullable Callback<String> callback
+    ) {
+        dbExecutor.execute(() -> {
+            String id = addVehicleWithSettings(vehicleName, vehicleMac, configDto);
+            postResult(callback, id);
+        });
+    }
+
+    /* Used by Owner Claim workflow and Add Trusted User */
+    private String addVehicleWithSettings(
+            @NonNull String vehicleName,
+            @NonNull String vehicleMac,
+            @Nullable VehicleInitialConfigDto configDto
+    ) {
+        String resolvedName = (configDto != null && configDto.vehicleName() != null && !configDto.vehicleName().trim().isEmpty())
+                ? configDto.vehicleName().trim()
+                : vehicleName;
+
+        String resolvedMac = (configDto != null && configDto.macAddress() != null && !configDto.macAddress().trim().isEmpty())
+                ? configDto.macAddress().trim()
+                : vehicleMac;
+
+        String vehicleId = String.valueOf(System.currentTimeMillis());
+
+        db.runInTransaction(() -> {
+            Vehicle vehicle = new Vehicle(vehicleId, resolvedName, resolvedMac);
+            vehicle.setActive(true);
+            vehicle.setInitialConfigComplete(true);
+
+            VehicleSettings settings = new VehicleSettings(vehicleId, VehicleSettingConstants.START_SLIDER_DEFAULT_VALUE, VehicleSettingConstants.STOP_SLIDER_DEFAULT_VALUE);
+            if (configDto != null) {
+                settings.setStartEngineEnabled(configDto.startEn());
+                settings.setStopEngineEnabled(configDto.stopEn());
+                settings.setPowerSwitchEnabled(configDto.powerSwitchEn());
+                if (configDto.powerSwitchEn()) {
+                    settings.setControlType(VehicleControlType.LOCK_UNLOCK.name());
+                }
+                settings.setSupportsAck(configDto.supportsAck());
+                // If VehicleSettings has a battery monitor field/setter, set configDto.battEn() here too
+            }
+
+            // Insert 1: Vehicle
+            db.vehicleDao().insertVehicle(vehicle);
+            // Insert 2: VehicleSettings
+            db.vehicleSettingsDao().insertSettings(settings);
+        });
+
+        return vehicleId;
+    }
+
+    public void addVehicleWithSettingsAsync(
+            @NonNull String vehicleName,
+            @NonNull String vehicleMac,
+            @Nullable VehicleSettingsFirestoreDto settingsDto,
+            @Nullable Callback<String> callback
+    ) {
+        dbExecutor.execute(() -> {
+            String id = addVehicleWithRestoredSettings(vehicleName, vehicleMac, settingsDto);
+            postResult(callback, id);
+        });
+    }
+
+    @Nullable
+    private String addVehicleWithRestoredSettings(
+            @NonNull String vehicleName,
+            @NonNull String vehicleMac,
+            @Nullable VehicleSettingsFirestoreDto settingsDto
+    ) {
+        String resolvedName = VehicleUtils.resolveVehicleName(vehicleName);
+        String resolvedMac = vehicleMac.trim();
+        if (resolvedMac.isEmpty()) {
+            return null;
+        }
+
+        String vehicleId = String.valueOf(System.currentTimeMillis());
+
+        db.runInTransaction(() -> {
+            Vehicle vehicle = new Vehicle(vehicleId, resolvedName, resolvedMac);
+            boolean isFirstVehicle = db.vehicleDao().getVehicleCount() == 0;
+            vehicle.setDefault(isFirstVehicle);
+            vehicle.setActive(true);
+            vehicle.setInitialConfigComplete(true);
+
+            VehicleSettings settings = settingsDto != null
+                    ? settingsDto.toEntity(vehicleId)
+                    : new VehicleSettings(
+                    vehicleId,
+                    VehicleSettingConstants.START_SLIDER_DEFAULT_VALUE,
+                    VehicleSettingConstants.STOP_SLIDER_DEFAULT_VALUE
+            );
+            settings.setVehicleId(vehicleId);
+
+            db.vehicleDao().insertVehicle(vehicle);
+            db.vehicleSettingsDao().insertSettings(settings);
+        });
+
+        return vehicleId;
     }
 }

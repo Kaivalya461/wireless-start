@@ -39,12 +39,12 @@ public record VehicleAccessListItemProjection(@NonNull String vehicleName,
     ) {
         return new VehicleAccessListItemProjection(
                 vehicleName,
-                AuthRole.fromString(access.getStatus()),
+                AuthRole.fromString(access.getRole()),
                 ownerEmail,
                 ItemKind.ACCESS,
                 access.getVehicleId(),
                 null,
-                access.getStatus(),
+                access.getRole(),
                 access.getSubtitle(),
                 isActive
         );

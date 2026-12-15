@@ -15,10 +15,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.constant.Constants;
 import in.kvapps.wirelessstart.shared.model.ActionResultPayload;
 import in.kvapps.wirelessstart.shared.model.CommandLogUpsertEventPayload;
-import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
 
 public class CommandLogUtil {
     private static final Gson GSON = new Gson();

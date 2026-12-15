@@ -17,7 +17,7 @@ android {
         minSdk 31
         targetSdk 36
         versionCode 13
-        versionName "5.1"
+        versionName "5.2"
         // Read from local.properties using Groovy syntax
         Properties properties = new Properties()
         if (project.rootProject.file('local.properties').exists()) {

@@ -17,6 +17,7 @@ import androidx.lifecycle.MediatorLiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.Observer;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -24,7 +25,6 @@ import java.util.Locale;
 import javax.inject.Inject;
 
 import dagger.hilt.android.lifecycle.HiltViewModel;
-import in.kvapps.wirelessstart.dto.RestoredVehicle;
 import in.kvapps.wirelessstart.enums.AuthRole;
 import in.kvapps.wirelessstart.helper.VehicleOnboardingHelper;
 import in.kvapps.wirelessstart.helper.WirelessStartFirestoreHelper;
@@ -158,7 +158,7 @@ public class AccountAccessViewModel extends AndroidViewModel {
 
         AccountAccessEntity ownerAccount = new AccountAccessEntity(
                 normalizedEmail,
-                normalizedOwner.name(),
+                AuthRole.OWNER,
                 System.currentTimeMillis()
         );
         ownerAccount.setRole(AuthRole.OWNER.name());
@@ -225,10 +225,10 @@ public class AccountAccessViewModel extends AndroidViewModel {
 
         onboardingHelper.restoreVehicles(new VehicleOnboardingHelper.RestoreCallback() {
             @Override
-            public void onRestored(@NonNull List<RestoredVehicle> restoredVehicles) {
+            public void onRestored(int restoredVehiclesSize) {
                 updateState(current -> current
                         .withRestoring(false)
-                        .withToast("Restored " + restoredVehicles.size() + " vehicle(s)"));
+                        .withToast("Restored " + restoredVehiclesSize + " vehicle(s)"));
             }
 
             @Override
@@ -290,13 +290,34 @@ public class AccountAccessViewModel extends AndroidViewModel {
     }
 
     private void handleNewProjections(@Nullable List<VehicleAccessListItemProjection> projections) {
-        List<VehicleAccessListItemProjection> safeList =
-                projections != null ? projections : Collections.emptyList();
         if (currentOwner == null) {
             updateState(current -> current.withData(null, Collections.emptyList()));
-        } else {
-            updateState(current -> current.withData(currentOwner, safeList));
+            return;
         }
+
+        if (projections == null || projections.isEmpty()) {
+            updateState(current -> current.withData(currentOwner, Collections.emptyList()));
+            return;
+        }
+
+        String currentEmail = normalizeEmail(currentOwner.email());
+        List<VehicleAccessListItemProjection> visible = new ArrayList<>(projections.size());
+        for (VehicleAccessListItemProjection item : projections) {
+            if (item != null && !shouldHideSelfInvite(item, currentEmail)) {
+                visible.add(item);
+            }
+        }
+
+        updateState(current -> current.withData(currentOwner, visible));
+    }
+
+    private boolean shouldHideSelfInvite(
+            @NonNull VehicleAccessListItemProjection item,
+            @NonNull String normalizedCurrentEmail
+    ) {
+        return item.isInvite()
+                && !normalizedCurrentEmail.isEmpty()
+                && normalizedCurrentEmail.equals(normalizeEmail(item.ownerEmail()));
     }
 
     // --- Connectivity & State Helpers ---

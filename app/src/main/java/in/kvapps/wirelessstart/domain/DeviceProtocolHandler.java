@@ -9,15 +9,12 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.time.format.DateTimeFormatter;
-import java.util.function.Function;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
 import dagger.hilt.android.qualifiers.ApplicationContext;
-import in.kvapps.wirelessstart.ble.BleDeviceSession;
 import in.kvapps.wirelessstart.ble.VehicleEventRepository;
-import in.kvapps.wirelessstart.ble.security.BleAuthCoordinator;
 import in.kvapps.wirelessstart.ble.security.OwnerClaimManager;
 import in.kvapps.wirelessstart.ble.security.TrustedUserProvisionManager;
 import in.kvapps.wirelessstart.data.PreferenceManager;
@@ -38,9 +35,6 @@ public class DeviceProtocolHandler {
     public interface ProtocolListener {
         void onVoltageReady(String macAddress, float voltage);
         void onProtocolLog(String message);
-        void onVehicleConfigReceived(String macAddress, String deviceName, boolean startEnabled,
-                                     boolean stopEnabled, boolean battEnabled, boolean powerSwitchEnabled,
-                                     boolean supportsAck);
         void onPowerStateReceived(String macAddress, boolean isPoweredOn);
         void onSlotReceived(String macAddress, int slotId, int role);
     }
@@ -63,42 +57,12 @@ public class DeviceProtocolHandler {
     // Process incoming raw BLE byte arrays mapped to the specific vehicle MAC address
     public void parseIncomingData(String macAddress, byte[] data) {
         if (data == null || data.length == 0) return;
+//        Log.d(TAG, "RX mac=" + macAddress + " len=" + data.length + " pendingClaim=" + (ownerClaimManager != null && ownerClaimManager.hasPendingClaim(macAddress)));
 
         String payloadString = new String(data).trim();
 
         // 1. Handle Vehicle Configuration Response (CONF:Name,StartEn,StopEn,BattEn,PowerSwitchEn,SupportsAck)
-        if (payloadString.startsWith("CONF:")) {
-            try {
-                String configData = payloadString.substring(5);
-                String[] parts = configData.split(",");
-
-                if (parts.length >= 4) {
-                    String deviceName = parts[0];
-                    boolean startEnabled = parts[1].equals("1");
-                    boolean stopEnabled = parts[2].equals("1");
-                    boolean battEnabled = parts[3].equals("1");
-
-                    // Optional PowerSwitchEn (default to false if legacy firmware omitted it)
-                    boolean powerSwitchEnabled = (parts.length > 4) && parts[4].equals("1");
-
-                    // Optional SupportsAck (default to false if legacy firmware omitted it)
-                    boolean supportsAck = (parts.length > 5) && parts[5].equals("1");
-
-                    if (listener != null) {
-                        listener.onVehicleConfigReceived(macAddress, deviceName, startEnabled,
-                                stopEnabled, battEnabled, powerSwitchEnabled,
-                                supportsAck);
-//                        listener.onProtocolLog("[nRF52 RX][" + macAddress + "] Config Synced -> Name: " + deviceName + " | SupportsAck: " + supportsAck);
-                        listener.onProtocolLog("Config from target device: " + deviceName + ", Raw String -> " + payloadString);
-                    }
-                }
-            } catch (Exception e) {
-                if (listener != null) {
-                    listener.onProtocolLog("Failed to parse vehicle configuration payload from " + macAddress);
-                }
-            }
-            return;
-        }
+        // Vehicle Config moved to OwnerClaimManager and only happens during initial setup.
 
         // 2. Handle Explicit Power Status Response (PWR_STATUS:ON or PWR_STATUS:OFF)
         if (payloadString.startsWith("PWR_STATUS:")) {

@@ -15,7 +15,7 @@ import com.google.gson.JsonSyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.constant.Constants;
 import in.kvapps.wirelessstart.shared.model.CommandLogUpsertEventPayload;
 
 public class WearSyncUtils {

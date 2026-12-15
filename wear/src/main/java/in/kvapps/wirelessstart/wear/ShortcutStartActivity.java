@@ -5,7 +5,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.constant.Constants;
 import in.kvapps.wirelessstart.wear.pubsub.StartEventBus;
 import in.kvapps.wirelessstart.wear.util.ActionUtil;
 import in.kvapps.wirelessstart.wear.util.EdgeAnimationView;

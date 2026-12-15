@@ -45,7 +45,21 @@ public class ProvisionedSlotResult {
 
     @Nullable
     public static ProvisionedSlotResult parseNotification(@Nullable byte[] data) {
-        if (data == null) return null;
+        if (data == null) {
+            android.util.Log.d("ProvisionedSlotResult", "parseNotification: data is null");
+            return null;
+        }
+
+        StringBuilder hex = new StringBuilder(data.length * 2);
+        StringBuilder ascii = new StringBuilder(data.length);
+        for (byte b : data) {
+            int v = b & 0xFF;
+            hex.append(String.format("%02x", v));
+            ascii.append((v >= 32 && v < 127) ? (char) v : '.');
+        }
+        android.util.Log.d("ProvisionedSlotResult",
+                "RX len=" + data.length + " ascii=\"" + ascii + "\" hex=" + hex);
+
         byte[] prefixBytes = PREFIX_SLOT_PROVISIONED.getBytes(StandardCharsets.US_ASCII);
         int expectedLen = prefixBytes.length + 1 + 1 + SECRET_LEN; // 17 + 1 + 1 + 32 = 51
         if (data.length < expectedLen) {
@@ -61,5 +75,21 @@ public class ProvisionedSlotResult {
         int role = data[prefixBytes.length + 1] & 0xFF;
         byte[] secret = Arrays.copyOfRange(data, prefixBytes.length + 2, prefixBytes.length + 2 + SECRET_LEN);
         return new ProvisionedSlotResult(slotId, role, secret);
+    }
+
+    @NonNull
+    public static byte[] decodeHexOrUtf8(@Nullable String hex) {
+        if (hex == null) return new byte[0];
+        String clean = hex.trim();
+        if (clean.length() % 2 != 0 || !clean.matches("[0-9a-fA-F]+")) {
+            return clean.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        }
+        int len = clean.length();
+        byte[] out = new byte[len / 2];
+        for (int i = 0; i < len; i += 2) {
+            out[i / 2] = (byte) ((Character.digit(clean.charAt(i), 16) << 4)
+                    + Character.digit(clean.charAt(i + 1), 16));
+        }
+        return out;
     }
 }

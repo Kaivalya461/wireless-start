@@ -12,7 +12,6 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 
 import dagger.hilt.android.qualifiers.ApplicationContext;
-import in.kvapps.wirelessstart.MyApplication;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.dto.VehicleEventData;
 import in.kvapps.wirelessstart.enums.VehicleEventType;
@@ -22,7 +21,6 @@ import in.kvapps.wirelessstart.repository.VehicleRepository;
 @Singleton
 public class BackgroundVehicleEventManager implements VehicleEventRepository.VehicleEventListener {
     private static final String TAG = "VehicleEventRouter";
-    private static BackgroundVehicleEventManager instance;
 
     private final Context context;
     private final BleManager bleManager;
@@ -77,11 +75,7 @@ public class BackgroundVehicleEventManager implements VehicleEventRepository.Veh
                 break;
 
             case CONNECTION_SUCCESS:
-                if (!vehicle.isInitialConfigComplete()) {
-                    startFirstTimeSetup(macAddress);
-                } else {
-                    startOnConnectInitSequence(macAddress);
-                }
+                startOnConnectInitSequence(macAddress);
                 break;
 
             case CONNECTION_SUCCESS_NO_AUTH:
@@ -121,17 +115,6 @@ public class BackgroundVehicleEventManager implements VehicleEventRepository.Veh
                     () -> session.requestScheduleFromEsp32(),
                     () -> VehicleEventRepository.getInstance().emitEvent(macAddress, READY_FOR_CONTROL)
             );
-        }
-    }
-
-    private void startFirstTimeSetup(@Nullable String macAddress) {
-        if (bleManager == null || macAddress == null) {
-            return;
-        }
-
-        BleDeviceSession session = bleManager.getSession(macAddress);
-        if (session != null) {
-            session.requestVehicleConfig();
         }
     }
 }

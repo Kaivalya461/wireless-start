@@ -33,7 +33,7 @@ import in.kvapps.wirelessstart.enums.ConnectionState;
 import in.kvapps.wirelessstart.enums.ScanHealth;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.constant.Constants;
 import in.kvapps.wirelessstart.util.AppLogger;
 import in.kvapps.wirelessstart.util.UiUtils;
 

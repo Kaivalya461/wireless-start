@@ -8,7 +8,6 @@ import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanFilter;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
-import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -56,7 +55,8 @@ public class ConfigScanHelper {
         void onDeviceConnectRequested(@NonNull BluetoothDevice device,
                                       @NonNull BleDeviceItem item,
                                       @NonNull ScanVehiclesBottomSheet sheet);
-        void onEnterManuallyRequested(@NonNull ScanVehiclesBottomSheet sheet);
+        void onConfirmClaimRequested(@NonNull BleDeviceItem item,
+                                     @NonNull ScanVehiclesBottomSheet sheet);
     }
 
     public ConfigScanHelper(@NonNull AppCompatActivity activity,
@@ -118,10 +118,11 @@ public class ConfigScanHelper {
                     }
 
                     @Override
-                    public void onEnterManually(@NonNull ScanVehiclesBottomSheet sheet) {
+                    public void onConfirmClaim(@NonNull BleDeviceItem item,
+                                               @NonNull ScanVehiclesBottomSheet sheet) {
                         stopBleScan();
                         if (listener != null) {
-                            listener.onEnterManuallyRequested(sheet);
+                            listener.onConfirmClaimRequested(item, sheet);
                         }
                     }
                 }

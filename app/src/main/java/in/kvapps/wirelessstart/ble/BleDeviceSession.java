@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import in.kvapps.wirelessstart.enums.AckStatus;
 import in.kvapps.wirelessstart.enums.BleAuthPacket;
 import in.kvapps.wirelessstart.enums.BleCommand;
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.constant.Constants;
 
 public class BleDeviceSession {
     private static final String TAG = Constants.BLE_DEVICE_SESSION_TAG;

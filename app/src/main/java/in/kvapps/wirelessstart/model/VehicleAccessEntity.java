@@ -1,8 +1,10 @@
 package in.kvapps.wirelessstart.model;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.room.Entity;
 import androidx.room.ForeignKey;
+import androidx.room.Ignore;
 import androidx.room.Index;
 
 @Entity(
@@ -37,9 +39,12 @@ public class VehicleAccessEntity {
 
     private String subtitle;
     private int slotId;
-    private String status; // OWNER, TRUSTED, REVOKED
+    private String status; // Currently not used.
     private String hmacSecret;
     private long updatedAt;
+    @Nullable
+    private String ownerEmail;
+    private String role; // OWNER, TRUSTED, REVOKED
 
     public VehicleAccessEntity(@NonNull String vehicleId,
                                @NonNull String userEmail,
@@ -47,7 +52,9 @@ public class VehicleAccessEntity {
                                int slotId,
                                String status,
                                String hmacSecret,
-                               long updatedAt) {
+                               long updatedAt,
+                               @Nullable String ownerEmail,
+                               String role) {
         this.vehicleId = vehicleId;
         this.userEmail = userEmail;
         this.subtitle = subtitle;
@@ -55,6 +62,8 @@ public class VehicleAccessEntity {
         this.status = status;
         this.hmacSecret = hmacSecret;
         this.updatedAt = updatedAt;
+        this.ownerEmail = ownerEmail;
+        this.role = role;
     }
 
     @NonNull
@@ -113,5 +122,38 @@ public class VehicleAccessEntity {
 
     public void setUpdatedAt(long updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    @Nullable
+    public String getOwnerEmail() {
+        return ownerEmail;
+    }
+
+    public void setOwnerEmail(@Nullable String ownerEmail) {
+        this.ownerEmail = ownerEmail;
+    }
+
+    public String getRole() {
+        return role;
+    }
+
+    public void setRole(String role) {
+        this.role = role;
+    }
+
+    @Override
+    @NonNull
+    public String toString() {
+        return "VehicleAccessEntity{" +
+                "vehicleId='" + vehicleId + '\'' +
+                ", userEmail='" + userEmail + '\'' +
+                ", subtitle='" + subtitle + '\'' +
+                ", slotId=" + slotId +
+                ", status='" + status + '\'' +
+                ", hmacSecret=" + (hmacSecret != null ? "[REDACTED]" : null) +
+                ", updatedAt=" + updatedAt +
+                ", ownerEmail='" + ownerEmail + '\'' +
+                ", role='" + role + '\'' +
+                '}';
     }
 }

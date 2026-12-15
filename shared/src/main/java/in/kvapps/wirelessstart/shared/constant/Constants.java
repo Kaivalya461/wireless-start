@@ -1,4 +1,4 @@
-package in.kvapps.wirelessstart.shared;
+package in.kvapps.wirelessstart.shared.constant;
 
 public class Constants {
     // Data Layer Paths

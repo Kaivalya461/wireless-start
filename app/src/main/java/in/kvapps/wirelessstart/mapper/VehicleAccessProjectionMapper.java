@@ -27,7 +27,6 @@ public final class VehicleAccessProjectionMapper {
         Map<String, VehicleAccessListItemProjection> mergedByName = new LinkedHashMap<>();
 
         for (VehicleAccessEntity access : accessList) {
-            String vId = access.getVehicleId();
             Vehicle vehicle = vehicleById.get(access.getVehicleId());
             String vehicleName = vehicle != null && vehicle.getName() != null
                     ? vehicle.getName()

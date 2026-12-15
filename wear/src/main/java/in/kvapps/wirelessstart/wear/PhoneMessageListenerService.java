@@ -23,7 +23,7 @@ import com.google.gson.Gson;
 
 import java.nio.charset.StandardCharsets;
 
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.constant.Constants;
 import in.kvapps.wirelessstart.shared.enums.CommandSource;
 import in.kvapps.wirelessstart.shared.enums.VehicleNearbyEvent;
 import in.kvapps.wirelessstart.shared.model.ActionResultPayload;

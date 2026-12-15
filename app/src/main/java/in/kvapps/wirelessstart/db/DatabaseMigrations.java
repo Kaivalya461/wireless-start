@@ -227,4 +227,31 @@ public class DatabaseMigrations {
             db.execSQL("CREATE INDEX IF NOT EXISTS `index_trusted_invites_role` ON `trusted_invites` (`role`)");
         }
     };
+
+    public static final Migration MIGRATION_15_16 = new Migration(15, 16) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            db.execSQL("ALTER TABLE vehicle_access ADD COLUMN ownerEmail TEXT");
+        }
+    };
+
+    public static final Migration MIGRATION_16_17 = new Migration(16, 17) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            db.execSQL("ALTER TABLE vehicle_access ADD COLUMN role TEXT");
+        }
+    };
+
+    public static final Migration MIGRATION_17_18 = new Migration(17, 18) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            db.execSQL("ALTER TABLE `trusted_invites` ADD COLUMN `init_cfg_macAddress` TEXT");
+            db.execSQL("ALTER TABLE `trusted_invites` ADD COLUMN `init_cfg_vehicleName` TEXT");
+            db.execSQL("ALTER TABLE `trusted_invites` ADD COLUMN `init_cfg_startEn` INTEGER");
+            db.execSQL("ALTER TABLE `trusted_invites` ADD COLUMN `init_cfg_stopEn` INTEGER");
+            db.execSQL("ALTER TABLE `trusted_invites` ADD COLUMN `init_cfg_battEn` INTEGER");
+            db.execSQL("ALTER TABLE `trusted_invites` ADD COLUMN `init_cfg_powerSwitchEn` INTEGER");
+            db.execSQL("ALTER TABLE `trusted_invites` ADD COLUMN `init_cfg_supportsAck` INTEGER");
+        }
+    };
 }

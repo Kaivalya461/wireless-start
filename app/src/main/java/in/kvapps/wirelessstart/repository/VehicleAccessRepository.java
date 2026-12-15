@@ -49,8 +49,19 @@ public class VehicleAccessRepository {
 
     // --- Direct DAO Helpers ---
 
-    public void upsertAll(@NonNull List<VehicleAccessEntity> items) {
-        executorService.execute(() -> vehicleAccessDao.upsertAll(items));
+    public void upsertAll(@NonNull List<VehicleAccessEntity> items, @Nullable Runnable onComplete) {
+        executorService.execute(() -> {
+            try {
+                vehicleAccessDao.upsertAll(items);
+                android.util.Log.i(TAG, "upsertAll succeeded for items=" + items);
+            } catch (Exception e) {
+                android.util.Log.e(TAG, "upsertAll FAILED for items=" + items, e);
+            } finally {
+                if (onComplete != null) {
+                    mainHandler.post(onComplete);
+                }
+            }
+        });
     }
 
     public void clearForUser(@NonNull String userEmail) {
@@ -103,12 +114,12 @@ public class VehicleAccessRepository {
 
     public void updateStatusBySlotId(@NonNull String vehicleId,
                                      int slotId,
-                                     @NonNull AuthRole status,
+                                     @NonNull AuthRole role,
                                      @Nullable Runnable onComplete) {
         String cleanVehicleId = vehicleId.trim();
-        String statusName = status.name();
+        String roleName = role.name();
         executorService.execute(() -> {
-            vehicleAccessDao.updateStatusBySlotId(cleanVehicleId, slotId, statusName, System.currentTimeMillis());
+            vehicleAccessDao.updateRoleBySlotId(cleanVehicleId, slotId, roleName, System.currentTimeMillis());
             if (onComplete != null) {
                 mainHandler.post(onComplete);
             }

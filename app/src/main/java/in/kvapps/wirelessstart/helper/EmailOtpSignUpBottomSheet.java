@@ -113,6 +113,10 @@ public class EmailOtpSignUpBottomSheet {
             btnVerifyOtp.setBackgroundTintList(
                     ColorStateList.valueOf(complete ? sheet.colorAccentBlue : sheet.colorVerifyDisabled)
             );
+            if (txtOtpStatus.getCurrentTextColor() == sheet.colorStatusError) {
+                txtOtpStatus.setText("");
+                txtOtpStatus.setVisibility(View.GONE);
+            }
         };
 
         setupOtpBoxes(otpBoxes, syncVerifyButtonState);
@@ -179,6 +183,12 @@ public class EmailOtpSignUpBottomSheet {
             txtOtpStatus.setTextColor(colorStatusNeutral);
             txtOtpStatus.setText("Verifying code...");
         }
+    }
+
+    public void showVerificationError(@NonNull String message) {
+        txtOtpStatus.setVisibility(View.VISIBLE);
+        txtOtpStatus.setTextColor(colorStatusError);
+        txtOtpStatus.setText(message);
     }
 
     public void dismissSafely() {

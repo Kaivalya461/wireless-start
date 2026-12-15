@@ -30,7 +30,7 @@ import java.util.Locale;
 import in.kvapps.wirelessstart.BuildConfig;
 import in.kvapps.wirelessstart.MainActivity;
 import in.kvapps.wirelessstart.R;
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.constant.Constants;
 import in.kvapps.wirelessstart.shared.model.ActionResultPayload;
 import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
 

@@ -28,14 +28,19 @@ import javax.inject.Inject;
 import dagger.hilt.android.AndroidEntryPoint;
 import in.kvapps.wirelessstart.ble.BleCommandManager;
 import in.kvapps.wirelessstart.ble.BleManager;
+import in.kvapps.wirelessstart.ble.security.TrustedUserStore;
 import in.kvapps.wirelessstart.enums.AckStatus;
 import in.kvapps.wirelessstart.enums.AuthRole;
 import in.kvapps.wirelessstart.enums.BleCommand;
+import in.kvapps.wirelessstart.model.TrustedInviteEntity;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleAccessWithUser;
+import in.kvapps.wirelessstart.repository.TrustedInviteRepository;
 import in.kvapps.wirelessstart.repository.VehicleAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
+import in.kvapps.wirelessstart.util.AccountUtils;
 import in.kvapps.wirelessstart.util.UiUtils;
+import in.kvapps.wirelessstart.util.VehicleCloudSync;
 
 @AndroidEntryPoint
 public class VehicleSlotAccessActivity extends AppCompatActivity {
@@ -47,6 +52,9 @@ public class VehicleSlotAccessActivity extends AppCompatActivity {
     @Inject VehicleRepository vehicleRepository;
     @Inject BleCommandManager bleCommandManager;
     @Inject BleManager bleManager;
+    @Inject VehicleCloudSync vehicleCloudSync;
+    @Inject TrustedInviteRepository trustedInviteRepository;
+    @Inject TrustedUserStore trustedUserStore;
 
     private String vehicleId;
     private String vehicleMac;
@@ -155,37 +163,75 @@ public class VehicleSlotAccessActivity extends AppCompatActivity {
                 .show();
     }
 
-    private void executeRevokeSlot(VehicleAccessWithUser item) {
+    private void executeRevokeSlot(@NonNull VehicleAccessWithUser item) {
         bleCommandManager.sendSecurityCommand(
                 vehicleMac,
                 BleCommand.REVOKE_SLOT,
                 new byte[]{ (byte) item.slotId },
                 result -> {
-                    if (isFinishing() || isDestroyed()) return;
-
-                    if (AckStatus.SUCCESS == result.getAckStatus()) {
-                        vehicleAccessRepository.markSlotRevoked(
-                                vehicleId,
-                                item.slotId,
-                                () -> {
-                                    if (!isFinishing() && !isDestroyed()) {
-                                        Toast.makeText(
-                                                this,
-                                                "Revoked Slot #" + item.slotId,
-                                                Toast.LENGTH_SHORT
-                                        ).show();
-                                    }
-                                }
-                        );
-                    } else {
-                        Toast.makeText(
-                                this,
-                                "Failed to revoke Slot #" + item.slotId,
-                                Toast.LENGTH_SHORT
-                        ).show();
+                    if (AckStatus.SUCCESS != result.getAckStatus()) {
+                        showToast("Failed to revoke Slot #" + item.slotId);
+                        return;
                     }
+                    handleRevokeSuccess(vehicleMac, item);
                 }
         );
+    }
+
+    private void handleRevokeSuccess(@NonNull String targetMac, @NonNull VehicleAccessWithUser item) {
+        String userEmail = item.userEmail.trim();
+
+        trustedUserStore.removeByMacAndEmail(targetMac, userEmail);
+
+        vehicleAccessRepository.markSlotRevoked(
+                vehicleId,
+                item.slotId,
+                null
+        );
+
+        if (!userEmail.isEmpty()) {
+            cleanupCloudAndLocalInvite(targetMac, userEmail, item.slotId);
+        }
+    }
+
+    private void cleanupCloudAndLocalInvite(@NonNull String targetMac, @NonNull String userEmail, @NonNull int slotId) {
+        String inviteId = AccountUtils.buildInviteId(targetMac, userEmail);
+        trustedInviteRepository.getByInviteId(inviteId, inviteEntity -> {
+            if (inviteEntity == null || isActivityDestroyed()) {
+                return;
+            }
+
+            vehicleCloudSync.deleteTrustedInvite(
+                    inviteEntity.toDto(),
+                    new VehicleCloudSync.ActionCallback() {
+                        @Override
+                        public void onSuccess() {
+                            trustedInviteRepository.deleteInviteById(inviteId, null);
+//                                    () -> showToast("Revoked Slot #" + slotId));
+                        }
+
+                        @Override
+                        public void onError(@NonNull String message) {
+                            showToast(message);
+                        }
+                    }
+            );
+        });
+    }
+
+    private boolean isActivityDestroyed() {
+        return isFinishing() || isDestroyed();
+    }
+
+    private void showToast(@NonNull String message) {
+        if (isActivityDestroyed()) {
+            return;
+        }
+        runOnUiThread(() -> {
+            if (!isActivityDestroyed()) {
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     private static class SlotAdapter extends RecyclerView.Adapter<SlotAdapter.SlotViewHolder> {
@@ -234,7 +280,7 @@ public class VehicleSlotAccessActivity extends AppCompatActivity {
                 holder.emailText.setText("");
             }
 
-            AuthRole role = parseAuthRole(item.status);
+            AuthRole role = parseAuthRole(item.role);
             holder.roleBadge.setText(role != null ? role.getLabel() : "");
             UiUtils.applyRoleBadgeStyle(holder.roleBadge, role);
 

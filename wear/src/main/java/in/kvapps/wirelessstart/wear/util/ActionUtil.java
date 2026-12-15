@@ -19,7 +19,7 @@ import com.google.android.gms.wearable.Wearable;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
 
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.constant.Constants;
 
 public class ActionUtil {
     public static final String STOP_PATH = Constants.STOP_PATH;

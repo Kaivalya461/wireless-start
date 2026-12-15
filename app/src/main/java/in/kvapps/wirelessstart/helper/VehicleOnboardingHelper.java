@@ -1,61 +1,56 @@
 package in.kvapps.wirelessstart.helper;
 
-import android.bluetooth.BluetoothAdapter;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputType;
 import android.util.Log;
-import android.widget.EditText;
-import android.widget.LinearLayout;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.ContextCompat;
-
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.firebase.auth.FirebaseAuth;
-import com.google.firebase.auth.FirebaseUser;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
-import in.kvapps.wirelessstart.R;
-import in.kvapps.wirelessstart.ble.ConfigScanHelper;
 import in.kvapps.wirelessstart.ble.security.OwnerClaimCallback;
 import in.kvapps.wirelessstart.ble.security.OwnerClaimManager;
 import in.kvapps.wirelessstart.ble.security.ProvisionedSlotResult;
 import in.kvapps.wirelessstart.ble.security.TrustedUserProvisionCallback;
 import in.kvapps.wirelessstart.ble.security.TrustedUserProvisionManager;
 import in.kvapps.wirelessstart.ble.security.TrustedUserStore;
-import in.kvapps.wirelessstart.dto.RestoredVehicle;
-import in.kvapps.wirelessstart.dto.TrustedInvite;
+import in.kvapps.wirelessstart.dto.AccessSlot;
+import in.kvapps.wirelessstart.dto.VehicleWithAccessSlots;
+import in.kvapps.wirelessstart.dto.TrustedInviteFirestoreDto;
+import in.kvapps.wirelessstart.dto.VehicleInitialConfigDto;
+import in.kvapps.wirelessstart.dto.VehicleSettingsFirestoreDto;
+import in.kvapps.wirelessstart.dto.VehicleWithSettingsFirestoreDto;
 import in.kvapps.wirelessstart.enums.AuthRole;
 import in.kvapps.wirelessstart.model.AccountAccessEntity;
 import in.kvapps.wirelessstart.model.TrustedInviteEntity;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleAccessEntity;
 import in.kvapps.wirelessstart.model.VehicleAccessListItemProjection;
+import in.kvapps.wirelessstart.model.VehicleSettings;
 import in.kvapps.wirelessstart.repository.AccountAccessRepository;
 import in.kvapps.wirelessstart.repository.TrustedInviteRepository;
 import in.kvapps.wirelessstart.repository.VehicleAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
+import in.kvapps.wirelessstart.util.AccountUtils;
 import in.kvapps.wirelessstart.util.VehicleCloudSync;
+import in.kvapps.wirelessstart.util.VehicleUtils;
 
 public class VehicleOnboardingHelper {
-
     private static final String TAG = "VehicleOnboardingHelper";
-    public static final int START_SLIDER_DEFAULT_VALUE = 1000;
-    public static final int STOP_SLIDER_DEFAULT_VALUE = 3000;
-    private static final String DEFAULT_VEHICLE_NAME = "CarKeyless";
 
     public interface Callback {
         void onStatusMessage(@NonNull String message);
@@ -65,7 +60,7 @@ public class VehicleOnboardingHelper {
     }
 
     public interface RestoreCallback {
-        void onRestored(@NonNull List<RestoredVehicle> restoredVehicles);
+        void onRestored(int restoredVehiclesSize);
 
         void onError(@NonNull String message);
     }
@@ -77,15 +72,13 @@ public class VehicleOnboardingHelper {
     @Nullable private final VehicleAccessRepository vehicleAccessRepository;
     @Nullable private final TrustedUserStore trustedUserStore;
     @Nullable private final VehicleCloudSync vehicleCloudSync;
-    @Nullable private final ConfigScanHelper configScanHelper;
-    @Nullable private final FirebaseAuth firebaseAuth;
     @Nullable private final OwnerClaimManager ownerClaimManager;
     @Nullable private final TrustedUserProvisionManager trustedUserProvisionManager;
     @Nullable private final TrustedInviteRepository trustedInviteRepository;
+    @NonNull private final Supplier<String> loggedInUserEmailSupplier;
 
     private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-
 
     public VehicleOnboardingHelper(@NonNull AppCompatActivity activity,
                                    @NonNull Callback callback,
@@ -94,11 +87,10 @@ public class VehicleOnboardingHelper {
                                    @Nullable VehicleAccessRepository vehicleAccessRepository,
                                    @Nullable TrustedUserStore trustedUserStore,
                                    @Nullable VehicleCloudSync vehicleCloudSync,
-                                   @Nullable ConfigScanHelper configScanHelper,
-                                   @Nullable FirebaseAuth firebaseAuth,
                                    @Nullable OwnerClaimManager ownerClaimManager,
                                    @Nullable TrustedUserProvisionManager trustedUserProvisionManager,
-                                   @Nullable TrustedInviteRepository trustedInviteRepository) {
+                                   @Nullable TrustedInviteRepository trustedInviteRepository,
+                                   @NonNull Supplier<String> loggedInUserEmailSupplier) {
         this.activity = activity;
         this.callback = callback;
         this.vehicleRepository = vehicleRepository;
@@ -106,11 +98,10 @@ public class VehicleOnboardingHelper {
         this.vehicleAccessRepository = vehicleAccessRepository;
         this.trustedUserStore = trustedUserStore;
         this.vehicleCloudSync = vehicleCloudSync;
-        this.configScanHelper = configScanHelper;
-        this.firebaseAuth = firebaseAuth;
         this.ownerClaimManager = ownerClaimManager;
         this.trustedUserProvisionManager = trustedUserProvisionManager;
         this.trustedInviteRepository = trustedInviteRepository;
+        this.loggedInUserEmailSupplier = loggedInUserEmailSupplier;
     }
 
     // =========================================================================
@@ -119,21 +110,35 @@ public class VehicleOnboardingHelper {
 
     public void connectAndClaimOwner(@NonNull String rawName,
                                      @NonNull String rawMac,
+                                     @NonNull String currentUserEmail,
                                      @Nullable ScanVehiclesBottomSheet sheet) {
         if (ownerClaimManager == null) {
             notifyMessage("Auth failed: ownerClaimManager unavailable");
             return;
         }
 
-        String name = resolveVehicleName(rawName);
+        String name = VehicleUtils.resolveVehicleName(rawName);
         String mac = VehicleCloudSync.normalizeMac(rawMac);
 
         ownerClaimManager.claimOwnerOverBle(mac, new OwnerClaimCallback() {
             @Override
-            public void onClaimed(@NonNull ProvisionedSlotResult slotResult) {
+            public void onOwnerSlotProvisioned(@NonNull ProvisionedSlotResult slotResult) {
                 if (!isActivityAlive()) return;
-                notifyMessage("Auth successful (Slot " + slotResult.getSlotId() + ")");
-                saveVehicleAfterClaim(name, mac, slotResult, AuthRole.OWNER);
+                if (sheet != null && sheet.isAdded()) {
+                    sheet.showConfirmClaim(name, mac);
+                }
+            }
+
+            @Override
+            public void onInitialConfigReceived(@NonNull VehicleInitialConfigDto vehicleInitialConfigDto,
+                                                @NonNull ProvisionedSlotResult slotResult) {
+                if (!isActivityAlive()) return;
+
+                saveVehicleAfterClaim(name, mac, slotResult, currentUserEmail, currentUserEmail, AuthRole.OWNER, vehicleInitialConfigDto);
+
+                if (sheet != null && sheet.isAdded()) {
+                    sheet.showClaimSuccessState(name);
+                }
             }
 
             @Override
@@ -158,6 +163,7 @@ public class VehicleOnboardingHelper {
     }
 
     public void addTrustedUser(@NonNull String vehicleId,
+                               @NonNull String rawCurrentUserEmail,
                                @NonNull String rawFriendEmail,
                                @Nullable AddTrustedUserBottomSheet sheet) {
         if (!isActivityAlive()) return;
@@ -185,14 +191,22 @@ public class VehicleOnboardingHelper {
 
         bgExecutor.execute(() -> {
             Vehicle vehicle = vehicleRepository.getVehicleById(vehicleId);
-            if (vehicle == null || vehicle.getMacAddress() == null || vehicle.getMacAddress().trim().isEmpty()) {
+            VehicleSettings vehicleSettings = vehicleRepository.getSettingsForVehicle(vehicleId);
+
+            if (vehicle == null || vehicle.getMacAddress() == null || vehicleSettings == null || vehicle.getMacAddress().trim().isEmpty()) {
                 mainHandler.post(() -> reportAddTrustedError(sheet, "Selected vehicle not found"));
                 return;
             }
 
+            VehicleInitialConfigDto initialConfigDto = VehicleUtils.toInitialConfigDto(vehicle, vehicleSettings);
             String mac = VehicleCloudSync.normalizeMac(vehicle.getMacAddress());
-            String vehicleName = resolveVehicleName(vehicle.getName());
-            String ownerEmail = resolveActiveOwnerEmail();
+            String vehicleName = VehicleUtils.resolveVehicleName(vehicle.getName());
+            String currentUserEmail = WirelessStartFirestoreHelper.normalizeEmail(rawCurrentUserEmail);
+
+            if (!currentUserEmail.isEmpty() && friendEmail.equals(currentUserEmail)) {
+                mainHandler.post(() -> reportAddTrustedError(sheet, "You cannot invite yourself"));
+                return;
+            }
 
             mainHandler.post(() -> {
                 if (!isActivityAlive()) return;
@@ -203,9 +217,7 @@ public class VehicleOnboardingHelper {
                             @Override
                             public void onProvisioned(@NonNull ProvisionedSlotResult slotResult) {
                                 if (!isActivityAlive()) return;
-//                                notifyMessage("Trusted slot " + slotResult.getSlotId()
-//                                        + " allocated. Sending invite to " + friendEmail + "...");
-                                persistTrustedInvite(vehicle, mac, vehicleName, ownerEmail, friendEmail, slotResult, sheet);
+                                processTrustedInvite(vehicle, mac, vehicleName, currentUserEmail, friendEmail, slotResult, initialConfigDto, sheet);
                             }
 
                             @Override
@@ -219,46 +231,8 @@ public class VehicleOnboardingHelper {
         });
     }
 
-    public void showManualVehicleDialog(@Nullable ScanVehiclesBottomSheet sheet) {
-        if (!isActivityAlive()) return;
-
-        if (configScanHelper != null) {
-            configScanHelper.stopBleScan();
-        }
-
-        EditText edtName = new EditText(activity);
-        edtName.setHint("Vehicle Name");
-        edtName.setInputType(InputType.TYPE_CLASS_TEXT);
-
-        EditText edtMac = new EditText(activity);
-        edtMac.setHint("MAC (e.g. AA:BB:CC:DD:EE:FF)");
-        edtMac.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-
-        AlertDialog dialog = new MaterialAlertDialogBuilder(activity)
-                .setTitle("Enter Vehicle Manually")
-                .setView(buildManualVehicleInputs(edtName, edtMac))
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Connect & Claim", null)
-                .show();
-
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                .setTextColor(ContextCompat.getColor(activity, R.color.accent_blue));
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
-                .setTextColor(ContextCompat.getColor(activity, R.color.text_secondary));
-
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String name = edtName.getText() != null ? edtName.getText().toString().trim() : "";
-            String rawMac = edtMac.getText() != null ? edtMac.getText().toString().trim() : "";
-
-            if (!BluetoothAdapter.checkBluetoothAddress(rawMac.toUpperCase(Locale.ROOT))) {
-                edtMac.setError("Invalid MAC address format");
-                return;
-            }
-
-            edtMac.setError(null);
-            dialog.dismiss();
-            connectAndClaimOwner(name, rawMac, sheet);
-        });
+    public void initiateConfirmClaim(@NonNull String vehicleMac) {
+        ownerClaimManager.confirmClaimAndFetchConfig(vehicleMac);
     }
 
     public void restoreVehicles(@Nullable RestoreCallback restoreCallback) {
@@ -270,10 +244,10 @@ public class VehicleOnboardingHelper {
         notifyMessage("Restoring vehicles from cloud...");
 
         vehicleCloudSync.restoreVehiclesForCurrentUser(
-                trustedUserStore,
                 new VehicleCloudSync.SyncCallback() {
                     @Override
-                    public void onSynced(@NonNull List<RestoredVehicle> restoredVehicles, @NonNull List<TrustedInvite> restoredTrustedInvites) {
+                    public void onSynced(@NonNull List<VehicleWithSettingsFirestoreDto> restoredVehicles,
+                                         @NonNull List<TrustedInviteFirestoreDto> restoredTrustedInvites) {
                         processRestoredVehicles(restoredVehicles, restoredTrustedInvites, restoreCallback);
                     }
 
@@ -294,111 +268,153 @@ public class VehicleOnboardingHelper {
     // Cloud Restore Pipeline
     // =========================================================================
 
-    private void processRestoredVehicles(@NonNull List<RestoredVehicle> restoredVehicles,
-                                         @NonNull List<TrustedInvite> restoredTrustedInvites,
+    private void processRestoredVehicles(@NonNull List<VehicleWithSettingsFirestoreDto> restoredVehicles,
+                                         @NonNull List<TrustedInviteFirestoreDto> restoredTrustedInvites,
                                          @Nullable RestoreCallback restoreCallback) {
         if (restoredVehicles.isEmpty() && restoredTrustedInvites.isEmpty()) {
-            dispatchRestoreSuccess(restoreCallback, restoredVehicles);
+            dispatchRestoreSuccess(restoreCallback, Collections.emptyList());
             return;
         }
 
         insertRestoredVehicleInvites(restoredTrustedInvites);
 
         if (restoredVehicles.isEmpty() || vehicleRepository == null) {
-            dispatchRestoreSuccess(restoreCallback, restoredVehicles);
+            dispatchRestoreSuccess(restoreCallback, Collections.emptyList());
             return;
         }
 
-        vehicleRepository.getAllActiveTargetMacAddressesAsync(existingMacs -> {
-            Set<String> seenMacs = new HashSet<>();
-            if (existingMacs != null) {
-                for (String existingMac : existingMacs) {
-                    String normalized = VehicleCloudSync.normalizeMac(existingMac);
-                    if (!normalized.isEmpty()) {
-                        seenMacs.add(normalized);
-                    }
-                }
-            }
-
-            List<RestoredVehicle> mergedList = new ArrayList<>();
-            List<RestoredVehicle> newVehiclesToInsert = new ArrayList<>();
-
-            for (RestoredVehicle item : restoredVehicles) {
-                if (item == null) continue;
-                String mac = VehicleCloudSync.normalizeMac(item.mac());
-                if (mac.isEmpty()) continue;
-
-                if (seenMacs.contains(mac)) {
-                    Log.d(TAG, "processRestoredVehicles: skipping duplicate MAC " + mac);
-                    mergedList.add(item);
-                } else {
-                    seenMacs.add(mac);
-                    newVehiclesToInsert.add(item);
-                }
-            }
-
-            if (newVehiclesToInsert.isEmpty()) {
-                syncExistingRestoredAccess(mergedList, restoreCallback);
-            } else {
-                insertNewRestoredVehicles(newVehiclesToInsert, mergedList, restoreCallback);
-            }
-        });
+        vehicleRepository.getAllTargetMacAddressesAsync(
+                existingMacs -> reconcileRestoredVehicles(restoredVehicles, existingMacs, restoreCallback)
+        );
     }
 
-    private void syncExistingRestoredAccess(@NonNull List<RestoredVehicle> existingVehicles,
-                                            @Nullable RestoreCallback restoreCallback) {
-        bgExecutor.execute(() -> {
-            String ownerEmail = resolveActiveOwnerEmail();
-            if (!ownerEmail.isEmpty()) {
-                for (RestoredVehicle item : existingVehicles) {
-                    String mac = VehicleCloudSync.normalizeMac(item.mac());
-                    Vehicle dbVehicle = vehicleRepository.getVehicleByMac(mac);
-                    if (dbVehicle != null) {
-                        upsertAccessEntry(dbVehicle, ownerEmail, item.slotId(), item.authRole());
-                    }
-                }
-            }
-            dispatchRestoreSuccess(restoreCallback, existingVehicles);
-        });
-    }
-
-    private void insertNewRestoredVehicles(@NonNull List<RestoredVehicle> toInsert,
-                                           @NonNull List<RestoredVehicle> mergedList,
+    private void reconcileRestoredVehicles(@NonNull List<VehicleWithSettingsFirestoreDto> restoredVehicles,
+                                           @Nullable List<String> existingMacs,
                                            @Nullable RestoreCallback restoreCallback) {
-        final AtomicInteger remaining = new AtomicInteger(toInsert.size());
+        Set<String> existingMacSet = existingMacs != null
+                ? new HashSet<>(existingMacs)
+                : Collections.emptySet();
 
-        for (RestoredVehicle item : toInsert) {
-            String name = resolveVehicleName(item.name());
-            String mac = VehicleCloudSync.normalizeMac(item.mac());
+        Map<String, VehicleWithSettingsFirestoreDto> uniqueByMac = new LinkedHashMap<>();
+        for (VehicleWithSettingsFirestoreDto item : restoredVehicles) {
+            if (item == null || item.getMacAddress() == null) continue;
+            String mac = VehicleCloudSync.normalizeMac(item.getMacAddress());
+            if (mac.isEmpty()) continue;
+            uniqueByMac.putIfAbsent(mac, item);
+        }
+
+        List<VehicleWithSettingsFirestoreDto> mergedList = new ArrayList<>(uniqueByMac.values());
+        Map<String, VehicleWithSettingsFirestoreDto> newVehiclesByMac = new LinkedHashMap<>();
+        List<VehicleWithSettingsFirestoreDto> existingItems = new ArrayList<>();
+
+        for (Map.Entry<String, VehicleWithSettingsFirestoreDto> entry : uniqueByMac.entrySet()) {
+            String mac = entry.getKey();
+            VehicleWithSettingsFirestoreDto item = entry.getValue();
+            if (existingMacSet.contains(mac)) {
+                existingItems.add(item);
+            } else {
+                newVehiclesByMac.put(mac, item);
+            }
+        }
+
+        if (newVehiclesByMac.isEmpty()) {
+            syncExistingRestoredAccess(existingItems, mergedList, restoreCallback);
+        } else {
+            insertNewRestoredVehicles(newVehiclesByMac, existingItems, mergedList, restoreCallback);
+        }
+    }
+
+    private void syncExistingRestoredAccess(@NonNull List<VehicleWithSettingsFirestoreDto> existingSlotItems,
+                                            @NonNull List<VehicleWithSettingsFirestoreDto> mergedList,
+                                            @Nullable RestoreCallback restoreCallback) {
+        Log.i(TAG, "syncExistingRestoredAccess -> existingSlotItems List: " + existingSlotItems);
+        bgExecutor.execute(() -> {
+            upsertAccessItemsForMac(existingSlotItems);
+            dispatchRestoreSuccess(restoreCallback, mergedList);
+        });
+    }
+
+    private void upsertAccessItemsForMac(@NonNull List<VehicleWithSettingsFirestoreDto> items) {
+        for (VehicleWithSettingsFirestoreDto item : items) {
+            if (item == null || item.getMacAddress() == null) continue;
+            String mac = VehicleCloudSync.normalizeMac(item.getMacAddress());
+            String resolvedName = VehicleUtils.resolveVehicleName(item.getName());
+
+            vehicleRepository.getVehicleByMacAsync(mac, vehicle -> {
+                String vehicleId = vehicle != null ? vehicle.getId() : "";
+                persistAccessDetails(
+                        vehicleId,
+                        mac,
+                        item.getOwnerEmail(),
+                        item.getSlots(),
+                        () -> Log.i(TAG, "Persisted Vehicle -> " + resolvedName)
+                );
+            });
+        }
+    }
+
+    private void insertNewRestoredVehicles(@NonNull Map<String, VehicleWithSettingsFirestoreDto> newVehiclesByMac,
+                                           @NonNull List<VehicleWithSettingsFirestoreDto> existingSlotItems,
+                                           @NonNull List<VehicleWithSettingsFirestoreDto> mergedList,
+                                           @Nullable RestoreCallback restoreCallback) {
+        if (newVehiclesByMac.isEmpty()) {
+            bgExecutor.execute(() -> {
+                if (!existingSlotItems.isEmpty()) {
+                    upsertAccessItemsForMac(existingSlotItems);
+                }
+                dispatchRestoreSuccess(restoreCallback, mergedList);
+            });
+            return;
+        }
+
+        final AtomicInteger remaining = new AtomicInteger(newVehiclesByMac.size());
+        final AtomicBoolean errorDispatched = new AtomicBoolean(false);
+
+        if (!existingSlotItems.isEmpty()) {
+            upsertAccessItemsForMac(existingSlotItems);
+            Log.i(TAG, "insertNewRestoredVehicles -> existingSlotItems size=" + existingSlotItems.size());
+        }
+
+        Log.i(TAG, "insertNewRestoredVehicles -> newVehiclesByMac=" + newVehiclesByMac);
+        for (Map.Entry<String, VehicleWithSettingsFirestoreDto> entry : newVehiclesByMac.entrySet()) {
+            String mac = entry.getKey();
+            VehicleWithSettingsFirestoreDto restoredVehicle = entry.getValue();
+            String name = VehicleUtils.resolveVehicleName(restoredVehicle.getName());
+            VehicleSettingsFirestoreDto settingsDto = restoredVehicle.getSettings();
 
             vehicleRepository.addVehicleWithSettingsAsync(
                     name,
                     mac,
-                    START_SLIDER_DEFAULT_VALUE,
-                    STOP_SLIDER_DEFAULT_VALUE,
-                    savedVehicleId -> bgExecutor.execute(() -> {
-                        if (savedVehicleId != null) {
-                            Vehicle savedVehicle = vehicleRepository.getVehicleById(savedVehicleId);
-                            if (savedVehicle != null) {
-                                synchronized (mergedList) {
-                                    mergedList.add(item);
+                    settingsDto,
+                    savedVehicleId -> {
+                        try {
+                            if (savedVehicleId == null) {
+                                Log.e(TAG, "insertNewRestoredVehicles: failed to save vehicle mac=" + mac);
+                                if (errorDispatched.compareAndSet(false, true)) {
+                                    dispatchRestoreError(restoreCallback, "Failure while restoring new vehicles from cloud");
                                 }
-                                String ownerEmail = resolveActiveOwnerEmail();
-                                if (!ownerEmail.isEmpty()) {
-                                    upsertAccessEntry(savedVehicle, ownerEmail, item.slotId(), item.authRole());
-                                }
+                                return;
+                            }
+
+                            Log.i(TAG, "insertNewRestoredVehicles -> savedVehicleId: " + savedVehicleId);
+                            persistAccessDetails(
+                                    savedVehicleId,
+                                    mac,
+                                    restoredVehicle.getOwnerEmail(),
+                                    restoredVehicle.getSlots(),
+                                    null
+                            );
+                        } finally {
+                            if (remaining.decrementAndGet() == 0 && !errorDispatched.get()) {
+                                dispatchRestoreSuccess(restoreCallback, mergedList);
                             }
                         }
-
-                        if (remaining.decrementAndGet() == 0) {
-                            dispatchRestoreSuccess(restoreCallback, mergedList);
-                        }
-                    })
+                    }
             );
         }
     }
 
-    private void insertRestoredVehicleInvites(@NonNull List<TrustedInvite> trustedInvites) {
+    private void insertRestoredVehicleInvites(@NonNull List<TrustedInviteFirestoreDto> trustedInvites) {
         if (trustedInvites.isEmpty() || trustedInviteRepository == null) {
             return;
         }
@@ -406,7 +422,7 @@ public class VehicleOnboardingHelper {
         List<TrustedInviteEntity> toUpsert = new ArrayList<>();
         Set<String> seenInviteIds = new HashSet<>();
 
-        for (TrustedInvite invite : trustedInvites) {
+        for (TrustedInviteFirestoreDto invite : trustedInvites) {
             if (invite == null) continue;
 
             String inviteId = invite.inviteId();
@@ -432,23 +448,19 @@ public class VehicleOnboardingHelper {
             return;
         }
 
-        final AtomicInteger remaining = new AtomicInteger(toUpsert.size());
         for (TrustedInviteEntity entity : toUpsert) {
-            trustedInviteRepository.upsertInvite(entity, () -> {
-                if (remaining.decrementAndGet() == 0) {
-//                    notifyMessage("trustedInvites add into local db completed");
-                }
-            });
+            Runnable onDone = null;
+            trustedInviteRepository.upsertInvite(entity, onDone);
             Log.d(TAG, "insertRestoredVehicleInvites: upserting invite id=" + entity.inviteId
                     + ", mac=" + entity.macAddress + ", slot=" + entity.slotId + ", role=" + entity.role);
         }
     }
 
     private void dispatchRestoreSuccess(@Nullable RestoreCallback restoreCallback,
-                                        @NonNull List<RestoredVehicle> vehicles) {
+                                        @NonNull List<VehicleWithSettingsFirestoreDto> vehicles) {
         mainHandler.post(() -> {
             if (isActivityAlive() && restoreCallback != null) {
-                restoreCallback.onRestored(vehicles);
+                restoreCallback.onRestored(vehicles.size());
             }
         });
     }
@@ -469,7 +481,10 @@ public class VehicleOnboardingHelper {
     private void saveVehicleAfterClaim(@NonNull String name,
                                        @NonNull String mac,
                                        @NonNull ProvisionedSlotResult slotResult,
-                                       @NonNull AuthRole authRole) {
+                                       @NonNull String currentUserEmail,
+                                       @NonNull String ownerEmail,
+                                       @NonNull AuthRole authRole,
+                                       @Nullable VehicleInitialConfigDto initialConfigDto) {
         if (vehicleRepository == null) {
             notifyMessage("Auth successful, but repository unavailable");
             return;
@@ -478,8 +493,7 @@ public class VehicleOnboardingHelper {
         vehicleRepository.addVehicleWithSettingsAsync(
                 name,
                 mac,
-                START_SLIDER_DEFAULT_VALUE,
-                STOP_SLIDER_DEFAULT_VALUE,
+                initialConfigDto,
                 newVehicleId -> {
                     if (newVehicleId == null) {
                         if (isActivityAlive()) {
@@ -489,43 +503,39 @@ public class VehicleOnboardingHelper {
                     }
 
                     bgExecutor.execute(() -> {
-                        persistClaimedVehicle(newVehicleId, slotResult, authRole);
+                        persistClaimedVehicleAccess(newVehicleId, slotResult, currentUserEmail, ownerEmail, authRole);
                     });
                 }
         );
     }
 
-    private void persistClaimedVehicle(@NonNull String vehicleId,
-                                       @NonNull ProvisionedSlotResult slotResult,
-                                       @NonNull AuthRole authRole) {
+    private void persistClaimedVehicleAccess(@NonNull String vehicleId,
+                                             @NonNull ProvisionedSlotResult slotResult,
+                                             @NonNull String currentUserEmail,
+                                             @NonNull String ownerEmail,
+                                             @NonNull AuthRole authRole) {
         if (vehicleRepository == null) {
             Log.w(TAG, "persistClaimedVehicle: aborting - vehicleRepository is null");
             return;
         }
 
         Vehicle vehicle = vehicleRepository.getVehicleById(vehicleId);
-        if (vehicle == null) {
+        VehicleSettings vehicleSettings = vehicleRepository.getSettingsForVehicle(vehicleId);
+        if (vehicle == null || vehicleSettings == null) {
             Log.w(TAG, "persistClaimedVehicle: vehicle not found for id=" + vehicleId);
             return;
         }
 
-        String ownerEmail = resolveActiveOwnerEmail();
-        if (ownerEmail.isEmpty()) {
+        if (currentUserEmail.isEmpty()) {
             Log.w(TAG, "persistClaimedVehicle: no active account email found");
             return;
         }
-
-        String authUid = getCurrentAuthUid();
-        Log.d(TAG, "persistClaimedVehicle: vehicleId=" + vehicle.getId()
-                + ", mac=" + vehicle.getMacAddress()
-                + ", slotId=" + slotResult.getSlotId()
-                + ", authUid=" + authUid);
 
         if (trustedUserStore != null) {
             boolean saved = trustedUserStore.saveTrustedSecret(
                     vehicle.getId(),
                     vehicle.getMacAddress(),
-                    ownerEmail,
+                    currentUserEmail,
                     slotResult.getSlotId(),
                     slotResult.getRole(),
                     slotResult.getSecretHex()
@@ -536,10 +546,10 @@ public class VehicleOnboardingHelper {
         if (vehicleCloudSync != null) {
             vehicleCloudSync.pushVehicle(
                     vehicle,
-                    ownerEmail,
-                    slotResult.getSlotId(),
+                    vehicleSettings,
+                    currentUserEmail,
+                    slotResult,
                     authRole,
-                    slotResult.getSecretHex(),
                     new VehicleCloudSync.ActionCallback() {
                         @Override
                         public void onSuccess() {
@@ -556,28 +566,14 @@ public class VehicleOnboardingHelper {
             );
         }
 
-        if (vehicleAccessRepository != null) {
-            String subtitlePrefix = AuthRole.OWNER == authRole ? "Owner Access • Slot " : "Trusted Access • Slot ";
-            VehicleAccessEntity entity = new VehicleAccessEntity(
-                    vehicle.getId(),
-                    ownerEmail,
-                    subtitlePrefix + slotResult.getSlotId(),
-                    slotResult.getSlotId(),
-                    authRole.name(),
-                    null,
-                    System.currentTimeMillis()
-            );
-            vehicleAccessRepository.upsertAll(Collections.singletonList(entity));
-        }
+        AccessSlot accessSlot = new AccessSlot(currentUserEmail, authRole, slotResult.getSecretHex(), slotResult.getSlotId(), System.currentTimeMillis());
+        VehicleWithAccessSlots dto = new VehicleWithAccessSlots(vehicle.getName(), vehicle.getMacAddress(), ownerEmail, Collections.singletonList(accessSlot));
+        persistAccountAndVehicleAccessDetails(vehicleId, dto, () -> Log.i(TAG, "persistClaimedVehicle -> Completed Account and Vehicle Access persistence"));
     }
 
-    private void persistTrustedInvite(@NonNull Vehicle vehicle,
-                                      @NonNull String mac,
-                                      @NonNull String vehicleName,
-                                      @NonNull String ownerEmail,
-                                      @NonNull String friendEmail,
-                                      @NonNull ProvisionedSlotResult slotResult,
-                                      @Nullable AddTrustedUserBottomSheet sheet) {
+    private void processTrustedInvite(@NonNull Vehicle vehicle, @NonNull String mac, @NonNull String vehicleName,
+                                      @NonNull String ownerEmail, @NonNull String friendEmail, @NonNull ProvisionedSlotResult slotResult,
+                                      @Nullable VehicleInitialConfigDto initialConfigDto, @Nullable AddTrustedUserBottomSheet sheet) {
         if (vehicleCloudSync == null) {
             reportAddTrustedError(sheet, "Cloud sync unavailable");
             return;
@@ -589,44 +585,32 @@ public class VehicleOnboardingHelper {
                 vehicleName,
                 ownerEmail,
                 friendEmail,
-                slotResult.getSlotId(),
-                slotResult.getSecretHex(),
-                new VehicleCloudSync.ActionCallback() {
+                slotResult,
+                initialConfigDto,
+                new VehicleCloudSync.InviteActionCallback() {
                     @Override
-                    public void onSuccess() {
-                        bgExecutor.execute(() -> {
-                            if (vehicleAccessRepository != null && accountAccessRepository != null) {
-                                long now = System.currentTimeMillis();
-
-                                String displayName = WirelessStartFirestoreHelper.deriveNameFromEmail(friendEmail);
-                                AccountAccessEntity friendAccount = new AccountAccessEntity(
-                                        friendEmail,
-                                        displayName,
-                                        now
-                                );
-                                accountAccessRepository.upsert(friendAccount, () -> {
-                                    VehicleAccessEntity inviteEntity = new VehicleAccessEntity(
-                                            vehicle.getId(),
-                                            friendEmail,
-                                            "Invited Trusted User • Slot " + slotResult.getSlotId(),
-                                            slotResult.getSlotId(),
-                                            "INVITED",
-                                            null,
-                                            now
-                                    );
-                                    vehicleAccessRepository.upsertAll(Collections.singletonList(inviteEntity));
-                                });
+                    public void onSuccess(@NonNull TrustedInviteFirestoreDto trustedInvite) {
+                        Runnable onPersisted = () -> mainHandler.post(() -> {
+                            if (!isActivityAlive()) return;
+                            if (sheet != null && sheet.isAdded()) {
+                                sheet.dismiss();
                             }
-
-                            mainHandler.post(() -> {
-                                if (!isActivityAlive()) return;
-                                if (sheet != null && sheet.isAdded()) {
-                                    sheet.dismiss();
-                                }
-                                notifyMessage("Trusted invite created for " + friendEmail);
-                                callback.onVehicleAdded(vehicle.getId(), null);
-                            });
+                            notifyMessage("Trusted invite created for " + friendEmail);
+                            callback.onVehicleAdded(vehicle.getId(), null);
                         });
+
+                        // This is not a restore vehicle workflow, just used the class
+                        AccessSlot accessSlot = new AccessSlot(
+                                friendEmail, AuthRole.TRUSTED, slotResult.getSecretHex(),
+                                slotResult.getSlotId(), System.currentTimeMillis()
+                        );
+                        VehicleWithAccessSlots dto = new VehicleWithAccessSlots(
+                                vehicle.getName(), vehicle.getMacAddress(),
+                                ownerEmail, Collections.singletonList(accessSlot)
+                        );
+
+                        trustedInviteRepository.upsertInvite(TrustedInviteEntity.fromDto(trustedInvite), null);
+                        persistAccountAndVehicleAccessDetails(vehicle.getId(), dto, onPersisted);
                     }
 
                     @Override
@@ -636,6 +620,118 @@ public class VehicleOnboardingHelper {
                     }
                 }
         );
+    }
+
+    private void persistAccountAndVehicleAccessDetails(@NonNull String vehicleId,
+                                                       @NonNull VehicleWithAccessSlots vehicle,
+                                                       @Nullable Runnable onPersisted) {
+        persistAccessDetails(vehicleId, vehicle.mac(), vehicle.ownerEmail(), vehicle.slots(), onPersisted);
+    }
+
+    private void persistAccessDetails(@NonNull String vehicleId,
+                                      @Nullable String mac,
+                                      @Nullable String ownerEmail,
+                                      @Nullable List<AccessSlot> slots,
+                                      @Nullable Runnable onPersisted) {
+        String currentLoggedInUserEmail = loggedInUserEmailSupplier.get();
+        String normalizedMac = mac != null ? VehicleCloudSync.normalizeMac(mac) : "";
+        if (accountAccessRepository == null || vehicleAccessRepository == null
+                || currentLoggedInUserEmail == null || normalizedMac.isEmpty()) {
+            if (onPersisted != null) {
+                Log.w(TAG, "persistAccessDetails: missing details for mac=" + normalizedMac);
+                onPersisted.run();
+            }
+            return;
+        }
+
+        if (vehicleId.trim().isEmpty()) {
+            Log.w(TAG, "persistAccessDetails: empty vehicleId for mac=" + normalizedMac);
+            if (onPersisted != null) {
+                onPersisted.run();
+            }
+            return;
+        }
+
+        if (slots == null || slots.isEmpty()) {
+            if (onPersisted != null) {
+                onPersisted.run();
+            }
+            return;
+        }
+
+        AtomicInteger pendingSlots = new AtomicInteger(slots.size());
+        Runnable onSlotFinished = () -> {
+            if (pendingSlots.decrementAndGet() == 0 && onPersisted != null) {
+                onPersisted.run();
+            }
+        };
+
+        for (AccessSlot accessSlot : slots) {
+            if (accessSlot == null) {
+                onSlotFinished.run();
+                continue;
+            }
+            upsertAccountAndVehicleAccess(
+                    vehicleId.trim(),
+                    accessSlot,
+                    normalizedMac,
+                    ownerEmail,
+                    currentLoggedInUserEmail,
+                    onSlotFinished
+            );
+        }
+    }
+
+    private void upsertAccountAndVehicleAccess(@NonNull String vehicleId,
+                                               @NonNull AccessSlot accessSlot,
+                                               @NonNull String mac,
+                                               @Nullable String ownerEmail,
+                                               @NonNull String currentLoggedInUserEmail,
+                                               @Nullable Runnable onDone) {
+        long now = System.currentTimeMillis();
+        String userEmail = WirelessStartFirestoreHelper.normalizeEmail(accessSlot.userEmail());
+        if (userEmail.isEmpty()) {
+            Log.w(TAG, "upsertAccountAndVehicleAccess: blank userEmail for mac=" + mac);
+            if (onDone != null) {
+                mainHandler.post(onDone);
+            }
+            return;
+        }
+
+        AuthRole authRole = accessSlot.role();
+        int slotId = accessSlot.slotId();
+        String hmacSecret = accessSlot.secretHex();
+
+        AuthRole roleForAccount = userEmail.equals(currentLoggedInUserEmail) ? AuthRole.OWNER : null;
+        AccountAccessEntity accountAccessEntity = new AccountAccessEntity(userEmail, roleForAccount, now);
+
+        accountAccessRepository.upsert(accountAccessEntity, () -> {
+            VehicleAccessEntity accessEntity = new VehicleAccessEntity(
+                    vehicleId,
+                    userEmail,
+                    AccountUtils.getSubtitle(authRole, slotId),
+                    slotId,
+                    null,
+                    null,
+                    now,
+                    ownerEmail,
+                    authRole.getLabel()
+            );
+            Log.i(TAG, "upsertAccountAndVehicleAccess -> accessEntity for [" + mac + "], details=" + accessEntity);
+            vehicleAccessRepository.upsertAll(
+                    Collections.singletonList(accessEntity),
+                    () -> {
+                        if (trustedUserStore != null) {
+                            trustedUserStore.saveTrustedSecret(
+                                    vehicleId, mac, userEmail, slotId, authRole.getCode(), hmacSecret
+                            );
+                        }
+                        if (onDone != null) {
+                            onDone.run();
+                        }
+                    }
+            );
+        });
     }
 
     private void reportAddTrustedError(@Nullable AddTrustedUserBottomSheet sheet, @NonNull String message) {
@@ -650,73 +746,6 @@ public class VehicleOnboardingHelper {
         });
     }
 
-    private void upsertAccessEntry(@NonNull Vehicle vehicle,
-                                   @NonNull String ownerEmail,
-                                   int slotId,
-                                   @NonNull AuthRole authRole) {
-        if (vehicleAccessRepository == null) return;
-
-        String roleLabel = authRole.getRoleLabel();
-        String description = slotId > 0
-                ? roleLabel + " • Slot " + slotId
-                : "Restored " + roleLabel;
-
-        VehicleAccessEntity entity = new VehicleAccessEntity(
-                vehicle.getId(),
-                ownerEmail,
-                description,
-                slotId,
-                authRole.name(),
-                null,
-                System.currentTimeMillis()
-        );
-        vehicleAccessRepository.upsertAll(Collections.singletonList(entity));
-    }
-
-    // =========================================================================
-    // Dialogs & Small Helpers
-    // =========================================================================
-
-    private LinearLayout buildManualVehicleInputs(@NonNull EditText edtName, @NonNull EditText edtMac) {
-        int pad = Math.round(16 * activity.getResources().getDisplayMetrics().density);
-
-        LinearLayout container = new LinearLayout(activity);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(pad, pad / 2, pad, 0);
-        container.addView(edtName);
-
-        LinearLayout.LayoutParams macParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        macParams.topMargin = pad / 2;
-        container.addView(edtMac, macParams);
-
-        return container;
-    }
-
-    @NonNull
-    private String resolveVehicleName(@Nullable String rawName) {
-        if (rawName == null) return DEFAULT_VEHICLE_NAME;
-        String trimmed = rawName.trim();
-        return trimmed.isEmpty() ? DEFAULT_VEHICLE_NAME : trimmed;
-    }
-
-    @NonNull
-    private String resolveActiveOwnerEmail() {
-        if (accountAccessRepository == null) return "";
-        AccountAccessEntity activeAccount = accountAccessRepository.getOwnerAccount();
-        if (activeAccount == null || activeAccount.getEmail() == null) return "";
-        return activeAccount.getEmail().trim().toLowerCase(Locale.ROOT);
-    }
-
-    @Nullable
-    private String getCurrentAuthUid() {
-        FirebaseAuth auth = firebaseAuth != null ? firebaseAuth : FirebaseAuth.getInstance();
-        FirebaseUser currentUser = auth.getCurrentUser();
-        return currentUser != null ? currentUser.getUid() : null;
-    }
-
     private void notifyMessage(@NonNull String message) {
         if (isActivityAlive()) {
             callback.onStatusMessage(message);
@@ -728,72 +757,50 @@ public class VehicleOnboardingHelper {
     }
 
     public void processAcceptInvite(@NonNull VehicleAccessListItemProjection vehicleItem) {
-        String inviteId = vehicleItem.inviteId();
-        if (inviteId == null || inviteId.trim().isEmpty()) {
-            notifyMessage("Missing invite ID");
-            return;
-        }
-
-        trustedInviteRepository.getByInviteId(inviteId.trim(), inviteEntity -> {
-            if (inviteEntity == null) {
-                notifyMessage("Invite not found");
-                return;
-            }
-
-            // 1. Update status in Room DB
-            inviteEntity.status = "ACCEPTED"; // or inviteEntity.setStatus("ACCEPTED")
-            trustedInviteRepository.upsertInvite(inviteEntity, () -> {
-                // 2. Create the Vehicle, VehicleAccess, save TrustStore entry.
-                ProvisionedSlotResult slot = new ProvisionedSlotResult(
-                        inviteEntity.slotId,
-                        AuthRole.fromString(inviteEntity.role).getCode(),
-                        inviteEntity.secretHex.getBytes()
-                );
-                saveVehicleAfterClaim(
-                        inviteEntity.vehicleName,
-                        inviteEntity.macAddress,
-                        slot,
-                        AuthRole.TRUSTED
-                );
-
-                // 3. Delete Firestore entry via VehicleCloudSync
-                vehicleCloudSync.deleteTrustedInvite(inviteEntity.toDto(), new VehicleCloudSync.ActionCallback() {
-                    @Override
-                    public void onSuccess() {
-                        if (!isActivityAlive()) return;
-                        notifyMessage("Declined invite for " + inviteEntity.vehicleName);
-                    }
-
-                    @Override
-                    public void onError(@NonNull String message) {
-                        if (!isActivityAlive()) return;
-                        notifyMessage(message);
-                    }
-                });
-            });
-        });
+        processInvite(
+                vehicleItem,
+                "Accepted invite for ",
+                inviteEntity -> {
+                    ProvisionedSlotResult slot = new ProvisionedSlotResult(
+                            inviteEntity.slotId,
+                            AuthRole.fromString(inviteEntity.role).getCode(),
+                            ProvisionedSlotResult.decodeHexOrUtf8(inviteEntity.secretHex)
+                    );
+                    saveVehicleAfterClaim(inviteEntity.vehicleName, inviteEntity.macAddress, slot,
+                            inviteEntity.friendEmail, inviteEntity.ownerEmail, AuthRole.TRUSTED,
+                            inviteEntity.initialConfig
+                    );
+                }
+        );
     }
 
     public void processDeclineInvite(@NonNull VehicleAccessListItemProjection vehicleItem) {
-        String inviteId = vehicleItem.inviteId();
-        if (inviteId == null || inviteId.trim().isEmpty()) {
-            notifyMessage("Missing invite ID");
+        processInvite(vehicleItem, "Declined invite for ", null);
+    }
+
+    private void processInvite(
+            @NonNull VehicleAccessListItemProjection vehicleItem,
+            @NonNull String successMessagePrefix,
+            @Nullable Consumer<TrustedInviteEntity> beforeDeleteAction
+    ) {
+        if (vehicleItem.inviteId() == null) {
             return;
         }
 
-        trustedInviteRepository.getByInviteId(inviteId.trim(), inviteEntity -> {
+        trustedInviteRepository.getByInviteId(vehicleItem.inviteId(), inviteEntity -> {
             if (inviteEntity == null) {
                 notifyMessage("Invite not found");
                 return;
             }
 
-            // 1. Delete Firestore entry via VehicleCloudSync
+            if (beforeDeleteAction != null) beforeDeleteAction.accept(inviteEntity);
+
             vehicleCloudSync.deleteTrustedInvite(inviteEntity.toDto(), new VehicleCloudSync.ActionCallback() {
                 @Override
                 public void onSuccess() {
                     if (!isActivityAlive()) return;
-                    // 2. Delete local RoomDB entry
-                    trustedInviteRepository.deleteInviteById(inviteId, () -> notifyMessage("Declined invite for " + inviteEntity.vehicleName));
+                    trustedInviteRepository.deleteInviteById(vehicleItem.inviteId(), () ->
+                            mainHandler.post(() -> notifyMessage(successMessagePrefix + inviteEntity.vehicleName)));
                 }
 
                 @Override

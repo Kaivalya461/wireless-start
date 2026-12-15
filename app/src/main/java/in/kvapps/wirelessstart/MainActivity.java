@@ -6,6 +6,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.SpannableString;
 import android.text.SpannableStringBuilder;
+import android.util.Log;
 import android.view.View;
 import android.widget.ImageButton;
 import android.widget.ScrollView;
@@ -20,6 +21,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.text.SimpleDateFormat;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -49,7 +51,7 @@ import in.kvapps.wirelessstart.model.VehicleWithSettings;
 import in.kvapps.wirelessstart.repository.CommandLogsRepository;
 import in.kvapps.wirelessstart.repository.VehicleAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.constant.Constants;
 import in.kvapps.wirelessstart.shared.enums.CommandSource;
 import in.kvapps.wirelessstart.util.AppLogger;
 import in.kvapps.wirelessstart.util.FeedbackUtils;
@@ -521,32 +523,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
                 }
 
                 @Override
-                public void onVehicleConfigReceived(String macAddress, String deviceName, boolean startEnabled, boolean stopEnabled,
-                                                    boolean battEnabled, boolean powerSwitchEnabled, boolean supportsAck) {
-                    if (isFinishing() || isDestroyed() || macAddress == null) return;
-
-                    vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        if (vehicle == null || vehicle.isInitialConfigComplete()) return;
-
-                        String vehicleId = vehicle.getId();
-                        vehicleRepository.saveVehicleConfigAndUpdateInitialConfigCompleteAsync(
-                                vehicleId,
-                                startEnabled,
-                                stopEnabled,
-                                powerSwitchEnabled,
-                                supportsAck,
-                                true,
-                                () -> {
-                                    if (!isFinishing() && !isDestroyed()) {
-                                        handleReconnect(vehicle);
-                                    }
-                                }
-                        );
-                    });
-                }
-
-                @Override
                 public void onPowerStateReceived(String macAddress, boolean isPoweredOn) {
                     if (!isAppInForeground || macAddress == null) return;
                     runOnUiThread(() -> {
@@ -572,11 +548,11 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
                     vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
                         if (vehicle == null || isFinishing() || isDestroyed()) return;
 
-                        AuthRole status = AuthRole.fromCode(role);
+                        AuthRole authRole = AuthRole.fromCode(role);
                         vehicleAccessRepository.updateStatusBySlotId(
                                 vehicle.getId(),
                                 slotId,
-                                status,
+                                authRole,
                                 null
                         );
                     });

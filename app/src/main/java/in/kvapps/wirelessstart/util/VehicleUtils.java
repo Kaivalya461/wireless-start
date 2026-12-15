@@ -2,16 +2,21 @@ package in.kvapps.wirelessstart.util;
 
 import android.util.Log;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import java.util.List;
 import java.util.Optional;
 
 import in.kvapps.wirelessstart.ble.ConnectionStateRepository;
+import in.kvapps.wirelessstart.dto.VehicleInitialConfigDto;
 import in.kvapps.wirelessstart.enums.ConnectionState;
 import in.kvapps.wirelessstart.enums.VehicleControlType;
 import in.kvapps.wirelessstart.enums.VehicleEventType;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleSettings;
 import in.kvapps.wirelessstart.model.VehicleWithSettings;
+import in.kvapps.wirelessstart.shared.constant.VehicleSettingConstants;
 
 public class VehicleUtils {
 
@@ -101,5 +106,34 @@ public class VehicleUtils {
 
         var controlType = VehicleControlType.valueOf(vehicleSettings.getControlType());
         return isPrimary ? controlType.getPrimaryActionText() : controlType.getSecondaryActionText();
+    }
+
+    @NonNull
+    public static String resolveVehicleName(@Nullable String rawName) {
+        if (rawName == null) return VehicleSettingConstants.DEFAULT_VEHICLE_NAME;
+        String trimmed = rawName.trim();
+        return trimmed.isEmpty() ? VehicleSettingConstants.DEFAULT_VEHICLE_NAME : trimmed;
+    }
+
+    @Nullable
+    public static VehicleInitialConfigDto toInitialConfigDto(@Nullable Vehicle vehicle,
+                                                             @Nullable VehicleSettings settings) {
+        if (vehicle == null) return null;
+
+        boolean startEn = settings != null && settings.isStartEngineEnabled();
+        boolean stopEn = settings != null && settings.isStopEngineEnabled();
+        boolean battEn = true;
+        boolean powerSwitchEn = settings != null && settings.isPowerSwitchEnabled();
+        boolean supportsAck = settings != null && settings.isSupportsAck();
+
+        return new VehicleInitialConfigDto(
+                vehicle.getMacAddress(),
+                resolveVehicleName(vehicle.getName()),
+                startEn,
+                stopEn,
+                battEn,
+                powerSwitchEn,
+                supportsAck
+        );
     }
 }

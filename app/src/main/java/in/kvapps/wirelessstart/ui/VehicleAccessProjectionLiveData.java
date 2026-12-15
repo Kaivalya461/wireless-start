@@ -9,7 +9,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import in.kvapps.wirelessstart.enums.AuthRole;
 import in.kvapps.wirelessstart.mapper.VehicleAccessProjectionMapper;
 import in.kvapps.wirelessstart.model.TrustedInviteEntity;
 import in.kvapps.wirelessstart.model.Vehicle;

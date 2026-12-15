@@ -30,20 +30,25 @@ import in.kvapps.wirelessstart.ble.BleDeviceSession;
 import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.ble.VehicleEventRepository;
 import in.kvapps.wirelessstart.dto.VehicleEventData;
+import in.kvapps.wirelessstart.dto.VehicleInitialConfigDto;
 import in.kvapps.wirelessstart.enums.BleCommand;
 import in.kvapps.wirelessstart.enums.VehicleEventType;
-import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.util.AppLogger;
 
 @Singleton
 public class OwnerClaimManager implements VehicleEventRepository.VehicleEventListener {
     private static final String TAG = "OwnerClaimManager";
     private static final long CLAIM_TIMEOUT_MS = 8000L;
+    private static final long CONFIRM_CONFIG_TIMEOUT_MS = 15000L;
+    private static final long PENDING_CLAIM_CHECK_WAIT_DELAY_MS = 1000L;
 
     private static class PendingClaim {
         final OwnerClaimCallback callback;
-        final Runnable timeoutRunnable;
+        Runnable timeoutRunnable;
         boolean commandSent = false;
+        boolean configRequested = false;
+        @Nullable
+        ProvisionedSlotResult provisionedSlot;
 
         PendingClaim(@NonNull OwnerClaimCallback callback, @NonNull Runnable timeoutRunnable) {
             this.callback = callback;
@@ -92,7 +97,7 @@ public class OwnerClaimManager implements VehicleEventRepository.VehicleEventLis
             PendingClaim expired = pendingClaims.remove(normMac);
             if (expired != null) {
                 log("Owner claim timed out for [" + normMac + "]");
-                expired.callback.onError("Timeout waiting for firmware response");
+                mainHandler.post(() -> expired.callback.onError("Timeout waiting for firmware response"));
             }
         };
 
@@ -101,6 +106,33 @@ public class OwnerClaimManager implements VehicleEventRepository.VehicleEventLis
         mainHandler.postDelayed(timeoutRunnable, CLAIM_TIMEOUT_MS);
 
         bleManager.connect(normMac, false);
+    }
+
+    public void confirmClaimAndFetchConfig(@NonNull String rawMac) {
+        String normMac = normalizeMac(rawMac);
+        PendingClaim pending = pendingClaims.get(normMac);
+        if (pending == null) {
+            mainHandler.post(() -> {
+                // No active pending claim session for this MAC
+            });
+            return;
+        }
+
+        if (pending.provisionedSlot == null) {
+            failClaim(normMac, "No provisioned slot available to confirm");
+            return;
+        }
+
+        BleDeviceSession session = bleManager.getSession(normMac);
+        if (session != null && session.isConnected()) {
+            mainHandler.postDelayed(session::requestVehicleConfig, 1000L);
+            pending.configRequested = true;
+            rescheduleTimeout(normMac, pending, CONFIRM_CONFIG_TIMEOUT_MS,
+                    "Timed out waiting for vehicle configuration");
+            return;
+        }
+
+        failClaim(normMac, "GATT characteristic unavailable for GET_CONFIG");
     }
 
     public void dispatchIfPending(@NonNull String rawMac,
@@ -117,9 +149,20 @@ public class OwnerClaimManager implements VehicleEventRepository.VehicleEventLis
             return;
         }
 
+        if (sendTextCommand(normMac, gatt, characteristic, "CLAIM_OWNER")) {
+            pending.commandSent = true;
+        } else {
+            failClaim(normMac, "Failed to write CLAIM_OWNER");
+        }
+    }
+
+    private boolean sendTextCommand(@NonNull String normMac,
+                                    @NonNull BluetoothGatt gatt,
+                                    @NonNull BluetoothGattCharacteristic characteristic,
+                                    @NonNull String commandText) {
         if (context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-            failClaim(normMac, "Missing BLUETOOTH_CONNECT permission");
-            return;
+            log("Missing BLUETOOTH_CONNECT permission for [" + normMac + "]");
+            return false;
         }
 
         byte cmdId = BleCommand.GENERIC_TEXT.getCommandId();
@@ -127,7 +170,7 @@ public class OwnerClaimManager implements VehicleEventRepository.VehicleEventLis
         byte seqId = (byte) (rawSeq == 0 ? seqCounter.getAndIncrement() & 0xFF : rawSeq);
         if (seqId == 0) seqId = 1;
 
-        byte[] cmdBytes = "CLAIM_OWNER".getBytes(StandardCharsets.UTF_8);
+        byte[] cmdBytes = commandText.getBytes(StandardCharsets.UTF_8);
         byte[] packet = new byte[2 + cmdBytes.length];
         packet[0] = cmdId;
         packet[1] = seqId;
@@ -147,13 +190,12 @@ public class OwnerClaimManager implements VehicleEventRepository.VehicleEventLis
             }
 
             if (written) {
-                pending.commandSent = true;
-                log("Sent CLAIM_OWNER to [" + normMac + "]");
-            } else {
-                failClaim(normMac, "Failed to write CLAIM_OWNER");
+                log("Sent " + commandText + " to [" + normMac + "]");
             }
+            return written;
         } catch (SecurityException e) {
-            failClaim(normMac, "Security exception writing CLAIM_OWNER");
+            log("Security exception writing " + commandText + " to [" + normMac + "]: " + e.getMessage());
+            return false;
         }
     }
 
@@ -166,12 +208,11 @@ public class OwnerClaimManager implements VehicleEventRepository.VehicleEventLis
 
         ProvisionedSlotResult provisioned = ProvisionedSlotResult.parseNotification(data);
         if (provisioned != null) {
-            PendingClaim removed = pendingClaims.remove(normMac);
-            if (removed != null) {
-                mainHandler.removeCallbacks(removed.timeoutRunnable);
-                log("Owner claimed on [" + normMac + "] -> slotId=" + provisioned.getSlotId());
-                mainHandler.post(() -> removed.callback.onClaimed(provisioned));
-            }
+            pending.provisionedSlot = provisioned;
+            rescheduleTimeout(normMac, pending, CONFIRM_CONFIG_TIMEOUT_MS,
+                    "Failed to claim the vehicle within allowed 15sec window. Please try again");
+            log("Received Owner claim slot on [" + normMac + "] -> slotId=" + provisioned.getSlotId());
+            mainHandler.post(() -> pending.callback.onOwnerSlotProvisioned(provisioned));
             return true;
         }
 
@@ -191,7 +232,75 @@ public class OwnerClaimManager implements VehicleEventRepository.VehicleEventLis
             return true;
         }
 
+        // Handle Vehicle Configuration Response (CONF:Name,StartEn,StopEn,BattEn,PowerSwitchEn,SupportsAck)
+        Log.i(TAG, "before text.startsWith CONF");
+        if (text.startsWith("CONF:")) {
+            try {
+                String configData = text.substring(5);
+                String[] parts = configData.split(",");
+
+                if (parts.length >= 4) {
+                    String deviceName = parts[0].trim();
+                    boolean startEnabled = "1".equals(parts[1].trim());
+                    boolean stopEnabled = "1".equals(parts[2].trim());
+                    boolean battEnabled = "1".equals(parts[3].trim());
+                    boolean powerSwitchEnabled = (parts.length > 4) && "1".equals(parts[4].trim());
+                    boolean supportsAck = (parts.length > 5) && "1".equals(parts[5].trim());
+
+                    VehicleInitialConfigDto dto = new VehicleInitialConfigDto(
+                            normMac,
+                            deviceName,
+                            startEnabled,
+                            stopEnabled,
+                            battEnabled,
+                            powerSwitchEnabled,
+                            supportsAck
+                    );
+
+                    ProvisionedSlotResult slotResult = pending.provisionedSlot;
+                    PendingClaim removed = pendingClaims.remove(normMac);
+                    if (removed != null) {
+                        mainHandler.removeCallbacks(removed.timeoutRunnable);
+                    }
+
+                    log("Config received for [" + normMac + "] -> Name: " + deviceName
+                            + " | SupportsAck: " + supportsAck + " | Raw: " + text);
+
+                    if (slotResult != null) {
+                        mainHandler.post(() -> {
+                            // Disconnect the current session so that initialConfig updates are fetched during next connect
+                            bleManager.disconnect(dto.macAddress());
+                            removed.callback.onInitialConfigReceived(dto, slotResult);
+                        });
+                    } else {
+                        failClaim(normMac, "Configuration received without provisioned slot");
+                    }
+                } else {
+                    failClaim(normMac, "Malformed vehicle configuration payload: " + text);
+                }
+            } catch (Exception e) {
+                failClaim(normMac, "Failed to parse vehicle configuration payload from " + normMac);
+            }
+            return true;
+        }
+
         return false;
+    }
+
+    private void rescheduleTimeout(@NonNull String normMac,
+                                   @NonNull PendingClaim pending,
+                                   long timeoutMs,
+                                   @NonNull String timeoutReason) {
+        mainHandler.removeCallbacks(pending.timeoutRunnable);
+        Runnable nextTimeout = () -> {
+            PendingClaim expired = pendingClaims.remove(normMac);
+            if (expired != null) {
+                log(timeoutReason + " for [" + normMac + "]");
+                mainHandler.post(() -> expired.callback.onError(timeoutReason));
+            }
+        };
+        pending.timeoutRunnable = nextTimeout;
+        mainHandler.postDelayed(nextTimeout, timeoutMs);
     }
 
     public void failClaim(@NonNull String rawMac, @NonNull String reason) {
@@ -254,7 +363,10 @@ public class OwnerClaimManager implements VehicleEventRepository.VehicleEventLis
                     BluetoothGattCharacteristic characteristic =
                             session != null ? session.getCommandCharacteristic() : null;
 
-                    dispatchIfPending(normMac, gatt, characteristic);
+                    mainHandler.postDelayed(
+                            () -> dispatchIfPending(normMac, gatt, characteristic),
+                            PENDING_CLAIM_CHECK_WAIT_DELAY_MS
+                    );
                 }
                 break;
 

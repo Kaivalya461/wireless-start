@@ -1,11 +1,14 @@
 package in.kvapps.wirelessstart.model;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.room.Embedded;
 import androidx.room.Entity;
 import androidx.room.Index;
 import androidx.room.PrimaryKey;
 
-import in.kvapps.wirelessstart.dto.TrustedInvite;
+import in.kvapps.wirelessstart.dto.TrustedInviteFirestoreDto;
+import in.kvapps.wirelessstart.dto.VehicleInitialConfigDto;
 import in.kvapps.wirelessstart.enums.AuthRole;
 
 @Entity(
@@ -45,9 +48,14 @@ public class TrustedInviteEntity {
     public String secretHex;
 
     @NonNull
-    public String status;
+    public String status; // PENDING, ACCEPTED, DECLINED
+
     @NonNull
     public String role;
+
+    @Nullable
+    @Embedded(prefix = "init_cfg_")
+    public VehicleInitialConfigDto initialConfig;
 
     public TrustedInviteEntity(
             @NonNull String inviteId,
@@ -60,7 +68,8 @@ public class TrustedInviteEntity {
             int slotId,
             @NonNull String secretHex,
             @NonNull String status,
-            @NonNull String role
+            @NonNull String role,
+            @Nullable VehicleInitialConfigDto initialConfig
     ) {
         this.inviteId = inviteId;
         this.vehicleId = vehicleId;
@@ -73,11 +82,12 @@ public class TrustedInviteEntity {
         this.secretHex = secretHex;
         this.status = status;
         this.role = role;
+        this.initialConfig = initialConfig;
     }
 
     @NonNull
-    public TrustedInvite toDto() {
-        return new TrustedInvite(
+    public TrustedInviteFirestoreDto toDto() {
+        return new TrustedInviteFirestoreDto(
                 inviteId,
                 vehicleId,
                 macAddress,
@@ -88,12 +98,13 @@ public class TrustedInviteEntity {
                 slotId,
                 secretHex,
                 status,
-                AuthRole.fromString(role)
+                AuthRole.fromString(role),
+                initialConfig
         );
     }
 
     @NonNull
-    public static TrustedInviteEntity fromDto(@NonNull TrustedInvite dto) {
+    public static TrustedInviteEntity fromDto(@NonNull TrustedInviteFirestoreDto dto) {
         return new TrustedInviteEntity(
                 dto.inviteId(),
                 dto.vehicleId(),
@@ -105,7 +116,8 @@ public class TrustedInviteEntity {
                 dto.slotId(),
                 dto.secretHex(),
                 dto.status(),
-                dto.role().getLabel()
+                dto.role().getLabel(),
+                dto.initialConfig()
         );
     }
 }

@@ -20,7 +20,7 @@ import java.util.Map;
 
 import in.kvapps.wirelessstart.R;
 import in.kvapps.wirelessstart.model.CommandLogEntity;
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.constant.Constants;
 
 public class CommandLogAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     private static final int VIEW_TYPE_HEADER = 0;

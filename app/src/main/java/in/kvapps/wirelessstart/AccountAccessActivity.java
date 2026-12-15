@@ -39,6 +39,7 @@ import in.kvapps.wirelessstart.ble.BleDeviceSession;
 import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.ble.ConfigScanHelper;
 import in.kvapps.wirelessstart.ble.ConnectionStateRepository;
+import in.kvapps.wirelessstart.ble.security.BleAuthCoordinator;
 import in.kvapps.wirelessstart.ble.security.OwnerClaimManager;
 import in.kvapps.wirelessstart.ble.security.TrustedUserProvisionManager;
 import in.kvapps.wirelessstart.ble.security.TrustedUserStore;
@@ -75,6 +76,7 @@ public class AccountAccessActivity extends AppCompatActivity {
     @Inject OwnerClaimManager ownerClaimManager;
     @Inject TrustedUserProvisionManager trustedUserProvisionManager;
     @Inject TrustedInviteRepository trustedInviteRepository;
+    @Inject BleAuthCoordinator bleAuthCoordinator;
 
     private View layoutSignUpState, layoutAuthenticatedState, barNoInternet;
     private Button btnSignUp;
@@ -175,15 +177,18 @@ public class AccountAccessActivity extends AppCompatActivity {
             public void onDeviceConnectRequested(@NonNull android.bluetooth.BluetoothDevice device,
                                                  @NonNull BleDeviceItem item,
                                                  @NonNull ScanVehiclesBottomSheet sheet) {
-                if (onboardingHelper != null) {
-                    onboardingHelper.connectAndClaimOwner(item.getName(), item.getMacAddress(), sheet);
+                String currentUserEmail = getCurrentLoggedInUserEmail();
+                if (onboardingHelper != null && currentUserEmail != null) {
+                    onboardingHelper.connectAndClaimOwner(item.getName(), item.getMacAddress(), currentUserEmail, sheet);
                 }
             }
 
             @Override
-            public void onEnterManuallyRequested(@NonNull ScanVehiclesBottomSheet sheet) {
-                if (onboardingHelper != null) {
-                    onboardingHelper.showManualVehicleDialog(sheet);
+            public void onConfirmClaimRequested(@NonNull BleDeviceItem item,
+                                                @NonNull ScanVehiclesBottomSheet sheet) {
+                String currentUserEmail = getCurrentLoggedInUserEmail();
+                if (onboardingHelper != null && currentUserEmail != null) {
+                    onboardingHelper.initiateConfirmClaim(item.getMacAddress());
                 }
             }
         });
@@ -211,11 +216,10 @@ public class AccountAccessActivity extends AppCompatActivity {
                 vehicleAccessRepository,
                 trustedUserStore,
                 app.getVehicleCloudSync(),
-                configScanHelper,
-                firebaseAuth,
                 ownerClaimManager,
                 trustedUserProvisionManager,
-                trustedInviteRepository
+                trustedInviteRepository,
+                this::getCurrentLoggedInUserEmail
         );
     }
 
@@ -306,6 +310,9 @@ public class AccountAccessActivity extends AppCompatActivity {
                         activeSignUpSheet.dismissSafely();
                         activeSignUpSheet = null;
                     }
+                    if (bleAuthCoordinator != null) {
+                        bleAuthCoordinator.setLoggedInUserEmail(ownerProfile.email());
+                    }
                 });
             }
 
@@ -314,8 +321,8 @@ public class AccountAccessActivity extends AppCompatActivity {
                 if (!isActivityAlive()) return;
                 if (activeSignUpSheet != null) {
                     activeSignUpSheet.setVerifying(false);
+                    activeSignUpSheet.showVerificationError(message);
                 }
-                showToast(message);
             }
         };
     }
@@ -340,6 +347,7 @@ public class AccountAccessActivity extends AppCompatActivity {
         // Disconnect the connections
         bleManager.disconnectAll();
         ConnectionStateRepository.getInstance().clearAll();
+        trustedInviteRepository.clearAll(null);
         trustedUserStore.clearAll();
     }
 
@@ -419,12 +427,19 @@ public class AccountAccessActivity extends AppCompatActivity {
                     return;
                 }
 
+                String currentUserEmail = getCurrentLoggedInUserEmail();
+                if (currentUserEmail == null || currentUserEmail.trim().isEmpty()) {
+                    showToast("Please sign in to add a trusted user");
+                    return;
+                }
+
                 AddTrustedUserBottomSheet.show(
                         getSupportFragmentManager(),
                         connectedOwnerOptions,
+                        currentUserEmail,
                         (sheet, selectedVehicle, friendEmail) -> {
                             if (onboardingHelper != null) {
-                                onboardingHelper.addTrustedUser(selectedVehicle.id, friendEmail, sheet);
+                                onboardingHelper.addTrustedUser(selectedVehicle.id, currentUserEmail, friendEmail, sheet);
                             }
                         }
                 );
@@ -554,5 +569,14 @@ public class AccountAccessActivity extends AppCompatActivity {
                         : item.vehicleName() + " disabled");
             });
         });
+    }
+
+    @Nullable
+    private String getCurrentLoggedInUserEmail() {
+        AccountAccessUiState state = viewModel != null ? viewModel.getUiState().getValue() : null;
+        if (state != null && state.getOwner() != null) {
+            return state.getOwner().email();
+        }
+        return null;
     }
 }

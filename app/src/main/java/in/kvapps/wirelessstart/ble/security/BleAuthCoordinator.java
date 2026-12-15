@@ -13,6 +13,7 @@ import javax.inject.Singleton;
 
 import in.kvapps.wirelessstart.ble.BleDeviceSession;
 import in.kvapps.wirelessstart.enums.BleAuthPacket;
+import in.kvapps.wirelessstart.repository.AccountAccessRepository;
 
 @Singleton
 public class BleAuthCoordinator {
@@ -25,7 +26,10 @@ public class BleAuthCoordinator {
     private static final long AUTH_REQ_DELAY_MS = 50L;
 
     private final TrustedUserStore trustedUserStore;
+    private final AccountAccessRepository accountAccessRepository;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    @Nullable
+    private volatile String cachedUserEmail;
 
     @Nullable
     private Function<String, BleDeviceSession> sessionProvider;
@@ -33,8 +37,9 @@ public class BleAuthCoordinator {
     private AuthStateListener listener;
 
     @Inject
-    public BleAuthCoordinator(TrustedUserStore trustedUserStore) {
+    public BleAuthCoordinator(TrustedUserStore trustedUserStore, AccountAccessRepository accountAccessRepository) {
         this.trustedUserStore = trustedUserStore;
+        this.accountAccessRepository = accountAccessRepository;
     }
 
     public void configure(@NonNull Function<String, BleDeviceSession> sessionProvider,
@@ -48,6 +53,12 @@ public class BleAuthCoordinator {
      * Sends AUTH_REQ to initiate challenge-response authentication.
      */
     public void onNotificationsReady(@NonNull String macAddress) {
+        accountAccessRepository.getOwnerAccountAsync(account -> {
+            if (account != null && !account.getEmail().isEmpty()) {
+                cachedUserEmail = account.getEmail();
+            }
+        });
+
         mainHandler.postDelayed(() -> {
             Function<String, BleDeviceSession> provider = this.sessionProvider;
             BleDeviceSession session = provider != null ? provider.apply(macAddress) : null;
@@ -68,7 +79,7 @@ public class BleAuthCoordinator {
     }
 
     private boolean dispatchChallengeResponseIfPresent(@NonNull String macAddress, @NonNull byte[] payload) {
-        byte[] authResp = trustedUserStore.handleAuthChallengeIfPresent(macAddress, payload);
+        byte[] authResp = trustedUserStore.handleAuthChallengeIfPresent(macAddress, cachedUserEmail, payload);
         if (authResp == null) {
             return false;
         }
@@ -92,5 +103,9 @@ public class BleAuthCoordinator {
             mainHandler.post(() -> currentListener.onAuthSucceeded(macAddress));
         }
         return true;
+    }
+
+    public void setLoggedInUserEmail(@NonNull String userEmail) {
+        this.cachedUserEmail = userEmail;
     }
 }

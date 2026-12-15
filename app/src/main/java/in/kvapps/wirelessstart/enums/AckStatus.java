@@ -7,7 +7,9 @@ public enum AckStatus {
     FAILED(0x81, "Command execution failed"),
     AUTH_FAILED(0x82, "Authentication failed"),
     SLOTS_FULL(0x83, "All slots are full"),
-    UNKNOWN(-1, "Unknown role");
+    UNAUTHORIZED(0x84, "Error! You are not authorized."),
+    UNAUTHENTICATED(0x85, "Error! You are not authenticated."),
+    UNKNOWN(-1, "Unknown status");
 
     private final int code;
     private final String reason;

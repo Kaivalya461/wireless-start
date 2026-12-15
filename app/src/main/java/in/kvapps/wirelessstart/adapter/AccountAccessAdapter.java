@@ -22,6 +22,7 @@ import in.kvapps.wirelessstart.R;
 import in.kvapps.wirelessstart.enums.AuthRole;
 import in.kvapps.wirelessstart.enums.ItemKind;
 import in.kvapps.wirelessstart.model.VehicleAccessListItemProjection;
+import in.kvapps.wirelessstart.util.AccountUtils;
 import in.kvapps.wirelessstart.util.UiUtils;
 
 public class AccountAccessAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
@@ -104,6 +105,7 @@ public class AccountAccessAdapter extends RecyclerView.Adapter<RecyclerView.View
 
     class VehicleViewHolder extends RecyclerView.ViewHolder {
         private final TextView txtVehicleName;
+        private final TextView txtOwnerInfo;
         private final TextView txtTapForDetails;
         private final TextView txtAuthRole;
         private final MaterialSwitch switchVehicleActive;
@@ -114,6 +116,7 @@ public class AccountAccessAdapter extends RecyclerView.Adapter<RecyclerView.View
         VehicleViewHolder(@NonNull View itemView) {
             super(itemView);
             txtVehicleName = itemView.findViewById(R.id.txt_vehicle_name);
+            txtOwnerInfo = itemView.findViewById(R.id.txt_owner_info);
             txtTapForDetails = itemView.findViewById(R.id.txt_tap_for_details);
             txtAuthRole = itemView.findViewById(R.id.txt_access_status);
             switchVehicleActive = itemView.findViewById(R.id.switch_vehicle_active);
@@ -138,6 +141,11 @@ public class AccountAccessAdapter extends RecyclerView.Adapter<RecyclerView.View
                             : View.GONE
             );
 
+            String ownerEmail = item.ownerEmail().trim();
+            boolean showOwnerInfo = !ownerEmail.isEmpty() && AccountUtils.showOwnerDetails(item.kind(), item.role());
+            txtOwnerInfo.setVisibility(showOwnerInfo ? View.VISIBLE : View.GONE);
+            txtOwnerInfo.setText(showOwnerInfo ? "Owner: " + ownerEmail : "");
+
             boolean showInviteActions = isActive && (item.kind() == ItemKind.INVITE || role == AuthRole.INVITED);
             layoutInviteActions.setVisibility(showInviteActions ? View.VISIBLE : View.GONE);
             btnAcceptInvite.setEnabled(showInviteActions);
@@ -148,6 +156,7 @@ public class AccountAccessAdapter extends RecyclerView.Adapter<RecyclerView.View
             // Visual disabled state for inactive vehicles (keep switch interactive to re-enable)
             float contentAlpha = isActive ? 1.0f : 0.45f;
             txtVehicleName.setAlpha(contentAlpha);
+            txtOwnerInfo.setAlpha(contentAlpha);
             txtAuthRole.setAlpha(contentAlpha);
             txtTapForDetails.setAlpha(contentAlpha);
             layoutInviteActions.setAlpha(contentAlpha);

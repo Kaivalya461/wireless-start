@@ -59,12 +59,16 @@ public class AddTrustedUserBottomSheet extends BottomSheetDialogFragment {
     private Listener listener;
     @Nullable
     private VehicleOption selectedVehicle;
+    @NonNull
+    private String currentUserEmail;
 
     public static AddTrustedUserBottomSheet show(@NonNull FragmentManager fm,
                                                  @NonNull List<VehicleOption> ownerVehicles,
+                                                 @NonNull String currentUserEmail,
                                                  @NonNull Listener listener) {
         AddTrustedUserBottomSheet sheet = new AddTrustedUserBottomSheet();
         sheet.vehicles.addAll(ownerVehicles);
+        sheet.currentUserEmail = currentUserEmail;
         sheet.listener = listener;
         sheet.show(fm, TAG);
         return sheet;

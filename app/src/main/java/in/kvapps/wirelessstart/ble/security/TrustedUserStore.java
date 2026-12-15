@@ -38,6 +38,8 @@ public class TrustedUserStore {
     private static final String KEY_ALIAS = "WirelessStartHmacSlotKey_v1";
     private static final String AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding";
     private static final String HMAC_SHA256_ALGORITHM = "HmacSHA256";
+    private static final String PREFIX_CRED = "cred_";
+    private static final String PREFIX_ACTIVE_USER = "active_user_";
     private static final int GCM_TAG_BITS = 128;
 
     private static final byte[] AUTH_CHALLENGE_PREFIX =
@@ -50,20 +52,20 @@ public class TrustedUserStore {
     public static class AuthSlotCredential {
         public final String vehicleId;
         public final String macAddress;
-        public final String ownerEmail;
+        public final String userEmail;
         public final int slotId;
         public final int role;
         public final String secretHex;
 
         public AuthSlotCredential(@NonNull String vehicleId,
                                   @NonNull String macAddress,
-                                  @Nullable String ownerEmail,
+                                  @Nullable String userEmail,
                                   int slotId,
                                   int role,
                                   @NonNull String secretHex) {
             this.vehicleId = vehicleId;
             this.macAddress = macAddress.toUpperCase(Locale.ROOT);
-            this.ownerEmail = ownerEmail != null ? ownerEmail.trim().toLowerCase(Locale.ROOT) : "";
+            this.userEmail = userEmail != null ? userEmail.trim().toLowerCase(Locale.ROOT) : "";
             this.slotId = slotId;
             this.role = role;
             this.secretHex = secretHex.toLowerCase(Locale.ROOT);
@@ -93,7 +95,7 @@ public class TrustedUserStore {
      * Returns {@code null} if {@code rawData} is not a challenge packet or if no valid credential exists.
      */
     @Nullable
-    public byte[] handleAuthChallengeIfPresent(@NonNull String macAddress, @Nullable byte[] rawData) {
+    public byte[] handleAuthChallengeIfPresent(@NonNull String macAddress, @Nullable String userEmail, @Nullable byte[] rawData) {
         if (rawData == null || rawData.length <= AUTH_CHALLENGE_PREFIX.length) {
             return null;
         }
@@ -101,7 +103,7 @@ public class TrustedUserStore {
             return null;
         }
 
-        AuthSlotCredential credential = getByMac(macAddress);
+        AuthSlotCredential credential = getByMacAndEmail(macAddress, userEmail);
         if (credential == null || credential.slotId <= 0 || credential.slotId > 255) {
             Log.w(TAG, "No stored auth slot credential for MAC [" + macAddress + "]");
             return null;
@@ -148,29 +150,28 @@ public class TrustedUserStore {
 
     public boolean saveTrustedSecret(@NonNull String vehicleId,
                                      @NonNull String macAddress,
-                                     @Nullable String ownerEmail,
+                                     @Nullable String userEmail,
                                      int slotId,
                                      int role,
                                      @NonNull String secretHex) {
         try {
-            String normalizedMac = macAddress.trim().toUpperCase(Locale.ROOT);
+            String normalizedMac = normalizeMac(macAddress);
+            String normalizedEmail = normalizeEmail(userEmail);
             String encryptedSecret = encryptString(secretHex.trim().toLowerCase(Locale.ROOT));
 
             JSONObject json = new JSONObject();
             json.put("vehicleId", vehicleId);
             json.put("mac", normalizedMac);
-            json.put("ownerEmail", ownerEmail != null ? ownerEmail.trim().toLowerCase(Locale.ROOT) : "");
+            json.put("userEmail", normalizedEmail);
             json.put("slotId", slotId);
             json.put("role", role);
             json.put("encSecret", encryptedSecret);
 
             String serialized = json.toString();
             SharedPreferences.Editor editor = prefs.edit()
-                    .putString(keyForMac(normalizedMac), serialized);
+                    .putString(keyForMacAndEmail(normalizedMac, normalizedEmail), serialized)
+                    .putString(keyForActiveUser(normalizedMac), normalizedEmail);
 
-            if (!vehicleId.isEmpty()) {
-                editor.putString(keyForVehicleId(vehicleId), serialized);
-            }
             return editor.commit();
         } catch (Exception e) {
             Log.e(TAG, "Failed to save encrypted slot secret", e);
@@ -178,24 +179,30 @@ public class TrustedUserStore {
         }
     }
 
-    @Nullable
-    public AuthSlotCredential getByMac(@NonNull String macAddress) {
-        String raw = prefs.getString(keyForMac(macAddress.trim().toUpperCase(Locale.ROOT)), null);
-        return parseCredential(raw);
+    /* removes one user's credential on that vehicle e.g. Revoking a user access */
+    public void removeByMacAndEmail(@NonNull String macAddress, @Nullable String userEmail) {
+        String normalizedMac = normalizeMac(macAddress);
+        String normalizedEmail = normalizeEmail(userEmail);
+        String credKey = keyForMacAndEmail(normalizedMac, normalizedEmail);
+        String activeKey = keyForActiveUser(normalizedMac);
+
+        SharedPreferences.Editor editor = prefs.edit().remove(credKey);
+        if (normalizedEmail.equals(prefs.getString(activeKey, ""))) {
+            editor.remove(activeKey);
+        }
+        editor.apply();
     }
 
-    @Nullable
-    public AuthSlotCredential getByVehicleId(@NonNull String vehicleId) {
-        String raw = prefs.getString(keyForVehicleId(vehicleId), null);
-        return parseCredential(raw);
-    }
-
+    /* Removes all stored credentials; for all users, for that MAC vehicle e.g. Deleting the vehicle */
     public void removeByMac(@NonNull String macAddress) {
-        String normalizedMac = macAddress.trim().toUpperCase(Locale.ROOT);
-        AuthSlotCredential existing = getByMac(normalizedMac);
-        SharedPreferences.Editor editor = prefs.edit().remove(keyForMac(normalizedMac));
-        if (existing != null && !existing.vehicleId.isEmpty()) {
-            editor.remove(keyForVehicleId(existing.vehicleId));
+        String normalizedMac = normalizeMac(macAddress);
+        String credPrefix = PREFIX_CRED + normalizedMac + "_";
+        SharedPreferences.Editor editor = prefs.edit().remove(keyForActiveUser(normalizedMac));
+
+        for (String key : prefs.getAll().keySet()) {
+            if (key.startsWith(credPrefix)) {
+                editor.remove(key);
+            }
         }
         editor.apply();
     }
@@ -215,14 +222,18 @@ public class TrustedUserStore {
             String secretHex = decryptString(encSecret);
             if (secretHex == null || secretHex.isEmpty()) return null;
 
-            return new AuthSlotCredential(
+            AuthSlotCredential credential = new AuthSlotCredential(
                     json.optString("vehicleId", ""),
                     json.optString("mac", ""),
-                    json.optString("ownerEmail", ""),
+                    json.optString("userEmail", ""),
                     json.optInt("slotId", 0),
                     json.optInt("role", 0),
                     secretHex
             );
+            Log.d(TAG, "Fetched HMAC secret for slotId=" + credential.slotId
+                    + " mac=" + credential.macAddress
+                    + " secretHex=" + credential.secretHex);
+            return credential;
         } catch (JSONException e) {
             Log.e(TAG, "Corrupted slot credential record", e);
             return null;
@@ -287,11 +298,27 @@ public class TrustedUserStore {
         return keyGenerator.generateKey();
     }
 
-    private String keyForMac(@NonNull String mac) {
-        return "mac_" + mac;
+    @Nullable
+    public AuthSlotCredential getByMacAndEmail(@NonNull String macAddress, @Nullable String userEmail) {
+        String normalizedMac = normalizeMac(macAddress);
+        String normalizedEmail = normalizeEmail(userEmail);
+        String raw = prefs.getString(keyForMacAndEmail(normalizedMac, normalizedEmail), null);
+        return parseCredential(raw);
     }
 
-    private String keyForVehicleId(@NonNull String vehicleId) {
-        return "vid_" + vehicleId;
+    private String normalizeMac(@NonNull String macAddress) {
+        return macAddress.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private String normalizeEmail(@Nullable String email) {
+        return email != null ? email.trim().toLowerCase(Locale.ROOT) : "";
+    }
+
+    private String keyForMacAndEmail(@NonNull String normalizedMac, @NonNull String normalizedEmail) {
+        return PREFIX_CRED + normalizedMac + "_" + normalizedEmail;
+    }
+
+    private String keyForActiveUser(@NonNull String normalizedMac) {
+        return PREFIX_ACTIVE_USER + normalizedMac;
     }
 }

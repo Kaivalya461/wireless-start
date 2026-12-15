@@ -9,6 +9,7 @@ public class VehicleAccessWithUser {
     @Nullable public String displayName;
     @Nullable public String subtitle;
     public int slotId;
-    @Nullable public String status; // OWNER, TRUSTED, REVOKED
+    @Nullable public String status; // Not used
     public long updatedAt;
+    @Nullable public String role; // AuthRole: OWNER, TRUSTED, REVOKED
 }

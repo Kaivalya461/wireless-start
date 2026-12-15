@@ -207,26 +207,6 @@ public class EditConfigActivity extends AppCompatActivity {
 
     private void deleteVehicle(Vehicle vehicle) {
         ioExecutor.execute(() -> {
-            List<Vehicle> currentList = vehicleRepository.getAllVehicles();
-            if (currentList == null || currentList.size() <= 1) {
-                mainHandler.post(() -> {
-                    if (!isFinishing() && !isDestroyed()) {
-                        Toast.makeText(this, "Cannot delete the last remaining vehicle", Toast.LENGTH_SHORT).show();
-                    }
-                });
-                return;
-            }
-
-            Vehicle defaultVehicle = vehicleRepository.getDefaultVehicle();
-            if (defaultVehicle != null && defaultVehicle.getId().equals(vehicle.getId())) {
-                mainHandler.post(() -> {
-                    if (!isFinishing() && !isDestroyed()) {
-                        Toast.makeText(this, "Cannot delete the Active vehicle", Toast.LENGTH_SHORT).show();
-                    }
-                });
-                return;
-            }
-
             vehicleRepository.deleteVehicle(vehicle);
 
             if (vehicleAccessRepository != null && accountAccessRepository != null) {

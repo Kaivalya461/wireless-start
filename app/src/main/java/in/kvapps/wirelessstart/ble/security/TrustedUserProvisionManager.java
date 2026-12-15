@@ -4,7 +4,6 @@ import android.bluetooth.BluetoothAdapter;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -20,12 +19,9 @@ import javax.inject.Singleton;
 
 import dagger.hilt.android.qualifiers.ApplicationContext;
 import in.kvapps.wirelessstart.ble.BleCommandManager;
-import in.kvapps.wirelessstart.ble.BleDeviceSession;
-import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.dto.CmdExecResultData;
 import in.kvapps.wirelessstart.enums.AckStatus;
 import in.kvapps.wirelessstart.enums.BleCommand;
-import in.kvapps.wirelessstart.shared.Constants;
 import in.kvapps.wirelessstart.util.AppLogger;
 
 @Singleton

@@ -5,6 +5,7 @@ import androidx.room.Dao;
 import androidx.room.Insert;
 import androidx.room.OnConflictStrategy;
 import androidx.room.Query;
+import androidx.room.Upsert;
 
 import java.util.List;
 
@@ -14,7 +15,7 @@ import in.kvapps.wirelessstart.model.VehicleAccessWithUser;
 @Dao
 public interface VehicleAccessDao {
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     void upsertAll(List<VehicleAccessEntity> items);
 
     @Query("SELECT * FROM vehicle_access WHERE userEmail = :userEmail ORDER BY slotId ASC")
@@ -33,13 +34,16 @@ public interface VehicleAccessDao {
                va.subtitle,
                va.slotId,
                va.status,
-               va.updatedAt
+               va.updatedAt,
+               va.role
         FROM vehicle_access va
         LEFT JOIN account_access aa ON va.userEmail = aa.email
         WHERE va.vehicleId = :vehicleId
-        ORDER BY CASE va.status
-                     WHEN 'OWNER' THEN 0
-                     WHEN 'TRUSTED' THEN 1
+        ORDER BY CASE va.role
+                     WHEN 'Owner' THEN 0
+                     WHEN 'Trusted' THEN 1
+                     WHEN 'Revoked' THEN 2
+                     WHEN 'None' THEN 3
                      ELSE 2
                  END,
                  va.slotId ASC
@@ -48,13 +52,13 @@ public interface VehicleAccessDao {
 
     @Query("""
         UPDATE vehicle_access
-        SET status = 'REVOKED',
+        SET role = 'Revoked',
             hmacSecret = NULL,
             updatedAt = :updatedAt
         WHERE vehicleId = :vehicleId AND slotId = :slotId
     """)
     void markSlotRevoked(String vehicleId, int slotId, long updatedAt);
 
-    @Query("UPDATE vehicle_access SET status = :status, updatedAt = :updatedAt WHERE vehicleId = :vehicleId AND slotId = :slotId")
-    int updateStatusBySlotId(String vehicleId, int slotId, String status, long updatedAt);
+    @Query("UPDATE vehicle_access SET role = :role, updatedAt = :updatedAt WHERE vehicleId = :vehicleId AND slotId = :slotId")
+    int updateRoleBySlotId(String vehicleId, int slotId, String role, long updatedAt);
 }

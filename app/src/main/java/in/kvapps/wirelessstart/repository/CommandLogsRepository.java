@@ -19,7 +19,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext;
 import in.kvapps.wirelessstart.dao.CommandLogDao;
 import in.kvapps.wirelessstart.db.AppDatabase;
 import in.kvapps.wirelessstart.model.CommandLogEntity;
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.constant.Constants;
 
 @Singleton
 public class CommandLogsRepository {

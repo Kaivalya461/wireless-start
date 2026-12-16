@@ -74,6 +74,17 @@ public class AccountAccessRepository {
         });
     }
 
+    public AccountAccessEntity getByEmail(@NonNull String email) {
+        return accountAccessDao.getByEmail(email);
+    }
+
+    public void getByEmailAsync(@NonNull String email, @NonNull Callback<AccountAccessEntity> callback) {
+        executorService.execute(() -> {
+            AccountAccessEntity account = getByEmail(email);
+            mainHandler.post(() -> callback.onResult(account));
+        });
+    }
+
     public void clearAll() {
         executorService.execute(this::clearAllSync);
     }

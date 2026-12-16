@@ -23,6 +23,7 @@ import in.kvapps.wirelessstart.enums.CommandActionType;
 import in.kvapps.wirelessstart.enums.VehicleEventType;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleSettings;
+import in.kvapps.wirelessstart.model.VehicleWithSettings;
 import in.kvapps.wirelessstart.repository.CommandEventRepository;
 import in.kvapps.wirelessstart.repository.CommandLogsRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
@@ -78,10 +79,16 @@ public class BleCommandManager implements VehicleEventRepository.VehicleEventLis
         VehicleEventRepository.getInstance().addListener(this);
     }
 
+    public void sendCommand(@NonNull CmdRequestDto request, @NonNull Vehicle vehicle) {
+        sendCommand(request, vehicle, null);
+    }
+
     /**
-     * Unified entry point: Caller passes a CmdRequestDto with MAC, logical action type, and optional start timestamp.
+     * Parameterized entry point: Caller passes a CmdRequestDto with MAC, logical action type, and optional start timestamp.
      */
-    public void sendCommand(@NonNull CmdRequestDto request) {
+    public void sendCommand(@NonNull CmdRequestDto request,
+                            @NonNull Vehicle vehicle,
+                            @Nullable VehicleSettings vehicleSettings) {
         String macAddress = request.macAddress();
         CommandCallback callback = request.commandCallback();
         long startTime = request.actionStartedAt() > 0 ? request.actionStartedAt() : System.currentTimeMillis();
@@ -92,19 +99,15 @@ public class BleCommandManager implements VehicleEventRepository.VehicleEventLis
             return;
         }
 
+        final VehicleSettings incomingVehicleSettings = vehicleSettings;
         commandExecutor.execute(() -> {
-            // 1. Resolve vehicle and settings off the main thread
-            Vehicle vehicle = vehicleRepository.getVehicleByMac(macAddress);
-            if (vehicle == null) {
-                AppLogger.logToDatabaseAndLogcat(context, TAG, "[COMMAND] Vehicle not found for MAC: " + macAddress);
-                notifyCallback(callback, new CmdExecResultData(null, Constants.COMMAND_SYSTEM_FAILURE, 0, AckStatus.UNKNOWN));
-                return;
-            }
-
-            VehicleSettings vehicleSettings = vehicleRepository.getSettingsForVehicle(vehicle.getId());
+            // 1. Resolve vehicleSettings off the main thread
+            VehicleSettings resolvedSettings = incomingVehicleSettings != null
+                    ? incomingVehicleSettings
+                    : vehicleRepository.getSettingsForVehicle(vehicle.getId());
 
             // 2. Automatically determine the correct physical command string based on VehicleControlType
-            String resolvedCommand = resolveCommandString(vehicleSettings, request.actionType(), request.tertiaryState());
+            String resolvedCommand = resolveCommandString(resolvedSettings, request.actionType(), request.tertiaryState());
             if (resolvedCommand == null) {
                 AppLogger.logToDatabaseAndLogcat(context, TAG, "[COMMAND] Failed to resolve command string for action type.");
                 notifyCallback(callback, new CmdExecResultData(null, Constants.COMMAND_SYSTEM_FAILURE, 0, AckStatus.UNKNOWN));

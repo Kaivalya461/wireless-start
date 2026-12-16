@@ -123,7 +123,7 @@ public class WirelessStartFirestoreHelper {
             if (displayName == null || displayName.trim().isEmpty()) {
                 displayName = fallbackName;
             }
-            return Tasks.forResult(new OwnerProfile(displayName, email));
+            return Tasks.forResult(new OwnerProfile(displayName, email, null));
         }
 
         Map<String, Object> newUser = new HashMap<>();
@@ -131,13 +131,13 @@ public class WirelessStartFirestoreHelper {
         newUser.put("email", email);
         newUser.put("displayName", fallbackName);
         newUser.put("role", AuthRole.OWNER.name());
-        newUser.put("role", "ACTIVE");
+        newUser.put("status", "ACTIVE");
         newUser.put("createdAt", System.currentTimeMillis());
 
         return firestore.collection(COLLECTION_USERS)
                 .document(uid)
                 .set(newUser)
-                .onSuccessTask(unused -> Tasks.forResult(new OwnerProfile(fallbackName, email)));
+                .onSuccessTask(unused -> Tasks.forResult(new OwnerProfile(fallbackName, email, null)));
     }
 
     public void signOut() {

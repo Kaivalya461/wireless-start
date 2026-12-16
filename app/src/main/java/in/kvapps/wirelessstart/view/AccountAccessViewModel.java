@@ -5,6 +5,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -68,6 +69,8 @@ public class AccountAccessViewModel extends AndroidViewModel {
     private OwnerProfile currentOwner;
     @Nullable
     private String observedEmail;
+    @Nullable
+    private Uri cachedPhotoUri;
 
     @Nullable
     private LiveData<List<VehicleAccessEntity>> currentAccessSource;
@@ -118,6 +121,7 @@ public class AccountAccessViewModel extends AndroidViewModel {
                 mainHandler.post(() -> {
                     currentOwner = null;
                     observedEmail = null;
+                    cachedPhotoUri = null;
                     initProjectionStream(null);
                     updateState(current -> current.withData(null, Collections.emptyList()));
                 });
@@ -125,9 +129,10 @@ public class AccountAccessViewModel extends AndroidViewModel {
             }
 
             String ownerEmail = normalizeEmail(cached.getEmail());
-            OwnerProfile owner = new OwnerProfile(cached.getDisplayName(), ownerEmail);
 
             mainHandler.post(() -> {
+                Uri resolvedUri = resolvePhotoUri(ownerEmail, null);
+                OwnerProfile owner = new OwnerProfile(cached.getDisplayName(), ownerEmail, resolvedUri);
                 currentOwner = owner;
                 if (!ownerEmail.isEmpty()) {
                     attachAccessSourceForEmail(ownerEmail);
@@ -143,7 +148,11 @@ public class AccountAccessViewModel extends AndroidViewModel {
     public void persistVerifiedAccount(@NonNull OwnerProfile ownerProfile,
                                        @Nullable Runnable onComplete) {
         String normalizedEmail = normalizeEmail(ownerProfile.email());
-        OwnerProfile normalizedOwner = new OwnerProfile(ownerProfile.name(), normalizedEmail);
+        Uri resolvedUri = resolvePhotoUri(normalizedEmail, ownerProfile.ownerPhotoUri());
+        cachedPhotoUri = resolvedUri;
+
+        String resolvedName = resolveDisplayName(ownerProfile.name(), normalizedEmail);
+        OwnerProfile normalizedOwner = new OwnerProfile(resolvedName, normalizedEmail, resolvedUri);
 
         if (normalizedEmail.isEmpty()) {
             mainHandler.post(() -> {
@@ -158,6 +167,7 @@ public class AccountAccessViewModel extends AndroidViewModel {
 
         AccountAccessEntity ownerAccount = new AccountAccessEntity(
                 normalizedEmail,
+                resolvedName,
                 AuthRole.OWNER,
                 System.currentTimeMillis()
         );
@@ -180,6 +190,7 @@ public class AccountAccessViewModel extends AndroidViewModel {
                     accountAccessRepository.clearAll(() -> mainHandler.post(() -> {
                         currentOwner = null;
                         observedEmail = null;
+                        cachedPhotoUri = null;
                         initProjectionStream(null);
                         updateState(current -> current.withSignOutCompleted("Signed out"));
                     }))
@@ -257,8 +268,10 @@ public class AccountAccessViewModel extends AndroidViewModel {
     private void attachAccessSourceForEmail(@NonNull String ownerEmail) {
         if (ownerEmail.equals(observedEmail) && activeProjectionLiveData != null) {
             List<VehicleAccessListItemProjection> latest = activeProjectionLiveData.getValue();
-            if (latest != null && currentOwner != null) {
-                updateState(current -> current.withData(currentOwner, latest));
+            if (currentOwner != null) {
+                List<VehicleAccessListItemProjection> items =
+                        latest != null ? latest : Collections.emptyList();
+                updateState(current -> current.withData(currentOwner, items));
             }
             return;
         }
@@ -321,6 +334,38 @@ public class AccountAccessViewModel extends AndroidViewModel {
     }
 
     // --- Connectivity & State Helpers ---
+
+    @Nullable
+    private Uri resolvePhotoUri(@NonNull String normalizedEmail,
+                                @Nullable Uri incomingPhotoUri) {
+        if (incomingPhotoUri != null) {
+            return incomingPhotoUri;
+        }
+        if (currentOwner != null
+                && normalizedEmail.equals(normalizeEmail(currentOwner.email()))
+                && currentOwner.ownerPhotoUri() != null) {
+            return currentOwner.ownerPhotoUri();
+        }
+        if (cachedPhotoUri != null) {
+            return cachedPhotoUri;
+        }
+        return null;
+    }
+
+    @NonNull
+    private String resolveDisplayName(@Nullable String incomingName,
+                                      @NonNull String normalizedEmail) {
+        if (incomingName != null && !incomingName.trim().isEmpty()) {
+            return incomingName.trim();
+        }
+        if (currentOwner != null
+                && normalizedEmail.equals(normalizeEmail(currentOwner.email()))
+                && currentOwner.name() != null
+                && !currentOwner.name().trim().isEmpty()) {
+            return currentOwner.name().trim();
+        }
+        return normalizedEmail;
+    }
 
     private void registerNetworkCallback() {
         if (connectivityManager == null) return;

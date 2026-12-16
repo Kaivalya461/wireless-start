@@ -22,6 +22,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +73,9 @@ public class BleManager {
 
     // Track MAC addresses currently undergoing connection to prevent duplicate connectGatt() calls
     private final Set<String> connectingMacs = ConcurrentHashMap.newKeySet();
+
+    // Track known active target MAC addresses
+    private final Set<String> activeMacs = ConcurrentHashMap.newKeySet();
 
     private boolean isReceiverRegistered = false;
 
@@ -162,6 +166,8 @@ public class BleManager {
         bleScanManager.stopScan();
         unregisterBluetoothStateReceiver();
         disconnectAll();
+        activeMacs.clear();
+        connectingMacs.clear();
         bleExecutor.shutdown();
     }
 
@@ -204,6 +210,8 @@ public class BleManager {
 
         bleExecutor.execute(() -> {
             Map<String, Integer> allThresholds = vehicleRepository.getConnectThresholdMap();
+            syncActiveMacs(allThresholds.keySet());
+
             Map<String, Integer> unconnectedThresholds = new HashMap<>();
 
             for (Map.Entry<String, Integer> entry : allThresholds.entrySet()) {
@@ -229,6 +237,8 @@ public class BleManager {
         bleScanManager.stopScan();
         bleExecutor.execute(() -> {
             List<String> targetMacs = vehicleRepository.getAllActiveTargetMacAddresses();
+            syncActiveMacs(targetMacs);
+
             mainHandler.post(() -> {
                 for (String mac : targetMacs) {
                     if (!isConnected(mac)) {
@@ -247,6 +257,7 @@ public class BleManager {
 
         bleExecutor.execute(() -> {
             List<String> allTargets = vehicleRepository.getAllActiveTargetMacAddresses();
+            syncActiveMacs(allTargets);
             boolean allConnected = allTargets.stream().allMatch(this::isConnected);
 
             mainHandler.post(() -> {
@@ -272,6 +283,11 @@ public class BleManager {
         }
         if (macAddress == null || macAddress.trim().isEmpty()) {
             logMessage("Configuration Error: Invalid MAC address.");
+            return;
+        }
+
+        if (!activeMacs.contains(macAddress)) {
+            logMessage("Configuration Error: MAC address [" + macAddress + "] is not in active target MACs.");
             return;
         }
         if (activeSessions.containsKey(macAddress) || connectingMacs.contains(macAddress)) {
@@ -367,8 +383,8 @@ public class BleManager {
             enableNotifications(gatt, characteristic);
 
             bleExecutor.execute(() -> {
-                boolean supportsAck = vehicleRepository.doesVehicleSupportAck(macAddress);
-                BleDeviceSession session = new BleDeviceSession(context, gatt, characteristic, supportsAck);
+//                boolean supportsAck = vehicleRepository.doesVehicleSupportAck(macAddress);
+                BleDeviceSession session = new BleDeviceSession(context, gatt, characteristic, true);
                 activeSessions.put(macAddress, session);
                 session.startRssiPolling();
 
@@ -491,5 +507,10 @@ public class BleManager {
 
     private void logMessage(String message) {
         AppLogger.logToDatabaseAndLogcat(context, TAG, message);
+    }
+
+    private void syncActiveMacs(Collection<String> targetMacs) {
+        activeMacs.clear();
+        activeMacs.addAll(targetMacs);
     }
 }

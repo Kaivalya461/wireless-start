@@ -17,8 +17,11 @@ import com.google.android.gms.wearable.MessageEvent;
 import com.google.android.gms.wearable.WearableListenerService;
 
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 
 import javax.inject.Inject;
 
@@ -48,6 +51,7 @@ import in.kvapps.wirelessstart.util.WearSyncUtils;
 public class WearMessageListenerService extends WearableListenerService {
     private static final String TAG = Constants.WEAR_DATA_LAYER_TAG;
     private static final long SCHEDULE_CONFIRM_DELAY_MS = 500L;
+    private static final int IO_THREAD_POOL_SIZE = 2;
 
     @Inject BleManager bleManager;
     @Inject VehicleRepository vehicleRepository;
@@ -55,19 +59,20 @@ public class WearMessageListenerService extends WearableListenerService {
     @Inject BleCommandManager bleCommandManager;
     @Inject CommandLogsRepository commandLogsRepository;
 
-    private final ExecutorService wearExecutor = Executors.newSingleThreadExecutor();
+    private ExecutorService wearExecutor;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Override
     public void onCreate() {
         super.onCreate();
+        wearExecutor = createWearExecutor();
     }
 
     @Override
     public void onDestroy() {
         super.onDestroy();
         mainHandler.removeCallbacksAndMessages(null);
-        wearExecutor.shutdown();
+        shutdownExecutor(wearExecutor);
     }
 
     @Override
@@ -129,7 +134,7 @@ public class WearMessageListenerService extends WearableListenerService {
     // --- Watch Command Execution ---
 
     private void handleControlPath(@Nullable CommandActionType explicitAction, @Nullable String vehicleId, boolean isFlipFlop, long actionStartTime) {
-        wearExecutor.execute(() -> {
+        runOnWearExecutor(() -> {
             Vehicle selectedVehicle = loadSelectedVehicleSync(vehicleId);
             if (selectedVehicle == null) {
                 AppLogger.logToDatabaseAndLogcat(this, TAG, "[BLE BACKGROUND] No target vehicle found for watch command.");
@@ -138,22 +143,47 @@ public class WearMessageListenerService extends WearableListenerService {
             }
 
             String mac = selectedVehicle.getMacAddress();
-            CommandActionType actionToRun = isFlipFlop
-                    ? resolveFlipFlopActionSync(selectedVehicle, mac)
-                    : explicitAction;
+            VehicleSettings settings = null;
+            CommandActionType actionToRun = explicitAction;
+
+            if (isFlipFlop) {
+                CompletableFuture<CommandLogEntity> latestLogFuture = CompletableFuture.supplyAsync(
+                        () -> commandLogsRepository.getLatestSuccessfulLog(mac),
+                        wearExecutor
+                );
+
+                settings = vehicleRepository.getSettingsForVehicle(selectedVehicle.getId());
+                CommandLogEntity lastLog = awaitLatestLog(latestLogFuture);
+
+                actionToRun = resolveFlipFlopActionSync(settings, lastLog);
+            }
 
             if (actionToRun == null) {
                 return;
             }
 
-            mainHandler.post(() -> dispatchWatchCommand(mac, actionToRun, actionStartTime));
+            VehicleSettings resolvedSettings = settings;
+            CommandActionType finalActionToRun = actionToRun;
+            mainHandler.post(() -> dispatchWatchCommand(selectedVehicle, resolvedSettings, finalActionToRun, actionStartTime));
         });
     }
 
-    private CommandActionType resolveFlipFlopActionSync(@NonNull Vehicle vehicle, @NonNull String mac) {
-        VehicleSettings settings = vehicleRepository.getSettingsForVehicle(vehicle.getId());
+    @Nullable
+    private CommandLogEntity awaitLatestLog(@NonNull CompletableFuture<CommandLogEntity> latestLogFuture) {
+        try {
+            return latestLogFuture.get(2, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] Interrupted waiting for latest command log: " + e.getMessage());
+            return null;
+        } catch (Exception e) {
+            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] Failed to fetch latest command log in parallel: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private CommandActionType resolveFlipFlopActionSync(@Nullable VehicleSettings settings, @Nullable CommandLogEntity lastLog) {
         String primaryActionText = VehicleUtils.getVehicleActionText(settings, true);
-        CommandLogEntity lastLog = commandLogsRepository.getLatestSuccessfulLog(mac);
 
         boolean lastWasPrimary = primaryActionText != null
                 && lastLog != null
@@ -163,26 +193,29 @@ public class WearMessageListenerService extends WearableListenerService {
         return lastWasPrimary ? CommandActionType.SECONDARY : CommandActionType.PRIMARY;
     }
 
-    private void dispatchWatchCommand(@NonNull String mac, @NonNull CommandActionType action, long actionStartedAt) {
-        bleCommandManager.sendCommand(new CmdRequestDto(
-                mac,
+    private void dispatchWatchCommand(
+            @NonNull Vehicle vehicle,
+            @Nullable VehicleSettings settings,
+            @NonNull CommandActionType action,
+            long actionStartedAt
+    ) {
+        ensureBleForegroundServiceStarted();
+
+        var request = new CmdRequestDto(
+                vehicle.getMacAddress(),
                 action,
                 false,
                 resultPayload -> FeedbackUtils.sendCmdResultAckToWatch(this, resultPayload.getResult()),
                 actionStartedAt,
                 CommandSource.WATCH
-        ));
-
-        if (preferenceManager != null && preferenceManager.isForegroundServiceEnabled()) {
-            Intent serviceIntent = new Intent(this, BleForegroundService.class);
-            startForegroundService(serviceIntent);
-        }
+        );
+        bleCommandManager.sendCommand(request, vehicle, settings);
     }
 
     // --- Engine-Run Schedule Sync ---
 
     private void executeScheduledEngineRunEvent(long targetEpoch) {
-        wearExecutor.execute(() -> {
+        runOnWearExecutor(() -> {
             Vehicle selectedVehicle = loadSelectedVehicleSync(null);
             if (selectedVehicle == null) {
                 return;
@@ -223,5 +256,56 @@ public class WearMessageListenerService extends WearableListenerService {
             return null;
         }
         return selectedVehicle;
+    }
+
+    private void ensureBleForegroundServiceStarted() {
+        if (preferenceManager == null || !preferenceManager.isForegroundServiceEnabled()) {
+            return;
+        }
+        try {
+            Intent serviceIntent = new Intent(this, BleForegroundService.class);
+            startForegroundService(serviceIntent);
+        } catch (Exception ex) {
+            AppLogger.logToDatabaseAndLogcat(
+                    this,
+                    TAG,
+                    "[BLE BACKGROUND] Unable to start BleForegroundService: " + ex.getMessage()
+            );
+        }
+    }
+
+    private ExecutorService createWearExecutor() {
+        return Executors.newFixedThreadPool(IO_THREAD_POOL_SIZE, runnable -> {
+            Thread thread = new Thread(runnable, "WearCommandWorker");
+            thread.setPriority(Thread.NORM_PRIORITY);
+            return thread;
+        });
+    }
+
+    private void shutdownExecutor(@Nullable ExecutorService executor) {
+        if (executor == null) {
+            return;
+        }
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(500, TimeUnit.MILLISECONDS)) {
+                executor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            executor.shutdownNow();
+        }
+    }
+
+    private void runOnWearExecutor(@NonNull Runnable task) {
+        if (wearExecutor == null || wearExecutor.isShutdown() || wearExecutor.isTerminated()) {
+            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] wearExecutor unavailable; skipping task.");
+            return;
+        }
+        try {
+            wearExecutor.execute(task);
+        } catch (RejectedExecutionException ex) {
+            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] wearExecutor rejected task: " + ex.getMessage());
+        }
     }
 }

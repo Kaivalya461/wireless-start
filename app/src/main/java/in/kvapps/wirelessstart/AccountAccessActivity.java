@@ -1,12 +1,13 @@
 package in.kvapps.wirelessstart;
 
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
-import android.widget.Button;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -22,8 +23,10 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -47,6 +50,8 @@ import in.kvapps.wirelessstart.enums.AuthRole;
 import in.kvapps.wirelessstart.helper.AddTrustedUserBottomSheet;
 import in.kvapps.wirelessstart.helper.AddVehicleModeBottomSheet;
 import in.kvapps.wirelessstart.helper.EmailOtpSignUpBottomSheet;
+import in.kvapps.wirelessstart.helper.GoogleSignInHelper;
+import in.kvapps.wirelessstart.helper.OwnerAvatarHelper;
 import in.kvapps.wirelessstart.helper.ScanVehiclesBottomSheet;
 import in.kvapps.wirelessstart.helper.VehicleOnboardingHelper;
 import in.kvapps.wirelessstart.helper.WirelessStartFirestoreHelper;
@@ -79,7 +84,8 @@ public class AccountAccessActivity extends AppCompatActivity {
     @Inject BleAuthCoordinator bleAuthCoordinator;
 
     private View layoutSignUpState, layoutAuthenticatedState, barNoInternet;
-    private Button btnSignUp;
+    private ImageView imgOwnerAvatarIcon;
+    private MaterialCardView btnGoogleSignUp, btnSignUp;
     private MaterialButton btnSignOut, btnRestoreVehicles;
     private TextView txtOwnerName;
     private TextView txtOwnerEmail;
@@ -88,6 +94,7 @@ public class AccountAccessActivity extends AppCompatActivity {
     private AccountAccessViewModel viewModel;
     private ConfigScanHelper configScanHelper;
     private VehicleOnboardingHelper onboardingHelper;
+    private GoogleSignInHelper googleSignInHelper;
 
     private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -115,6 +122,11 @@ public class AccountAccessActivity extends AppCompatActivity {
         observeState();
 
         btnSignUp.setOnClickListener(v -> showSignUpBottomSheet());
+        btnGoogleSignUp.setOnClickListener(v -> {
+            if (googleSignInHelper != null) {
+                googleSignInHelper.startGoogleSignIn(isOnline);
+            }
+        });
         btnSignOut.setOnClickListener(v -> confirmSignOut());
         btnRestoreVehicles.setOnClickListener(v -> viewModel.restoreVehicles(onboardingHelper));
     }
@@ -143,6 +155,7 @@ public class AccountAccessActivity extends AppCompatActivity {
 
     private void initDependencies() {
         viewModel = new ViewModelProvider(this).get(AccountAccessViewModel.class);
+        initGoogleSignIn();
     }
 
     private void initViews() {
@@ -153,11 +166,13 @@ public class AccountAccessActivity extends AppCompatActivity {
         layoutAuthenticatedState = findViewById(R.id.layout_authenticated_state);
         btnSignUp = findViewById(R.id.btn_sign_up);
         btnSignOut = findViewById(R.id.btn_sign_out);
+        btnGoogleSignUp = findViewById(R.id.btn_google_sign_up);
         btnRestoreVehicles = findViewById(R.id.btn_restore_vehicles);
         txtOwnerName = findViewById(R.id.txt_owner_name);
         txtOwnerEmail = findViewById(R.id.txt_owner_email);
         recyclerVehicleAccess = findViewById(R.id.recycler_vehicle_access);
         barNoInternet = findViewById(R.id.bar_no_internet);
+        imgOwnerAvatarIcon = findViewById(R.id.img_owner_avatar_icon);
 
         adapter = new AccountAccessAdapter(
                 this::handleAddNewVehicleScan,
@@ -243,6 +258,10 @@ public class AccountAccessActivity extends AppCompatActivity {
     private void updateInternetBanner(boolean online, boolean isRestoring) {
         if (barNoInternet != null) {
             barNoInternet.setVisibility(online ? View.GONE : View.VISIBLE);
+        }
+        if (btnGoogleSignUp != null) {
+            btnGoogleSignUp.setEnabled(online);
+            btnGoogleSignUp.setAlpha(online ? 1.0f : 0.45f);
         }
         if (btnSignUp != null) {
             btnSignUp.setEnabled(online);
@@ -501,7 +520,15 @@ public class AccountAccessActivity extends AppCompatActivity {
         if (isAuthenticated) {
             txtOwnerName.setText(owner.name());
             txtOwnerEmail.setText(owner.email());
+            Uri resolvedUri = owner.ownerPhotoUri() != null
+                    ? owner.ownerPhotoUri()
+                    : (firebaseAuth != null && firebaseAuth.getCurrentUser() != null
+                       ? firebaseAuth.getCurrentUser().getPhotoUrl()
+                       : null);
+            renderOwnerAvatar(resolvedUri);
             adapter.submitList(vehicles);
+        } else {
+            renderOwnerAvatar(null);
         }
     }
 
@@ -578,5 +605,67 @@ public class AccountAccessActivity extends AppCompatActivity {
             return state.getOwner().email();
         }
         return null;
+    }
+
+    private void initGoogleSignIn() {
+        this.googleSignInHelper = new GoogleSignInHelper(
+                this,
+                firebaseAuth,
+                this::isActivityAlive,
+                new GoogleSignInHelper.Callback() {
+                    @Override
+                    public void onStarted() {
+                        setGoogleSignInLoading(true);
+                    }
+
+                    @Override
+                    public void onFinished() {
+                        setGoogleSignInLoading(false);
+                    }
+
+                    @Override
+                    public void onGoogleAuthenticated(@NonNull FirebaseUser user,
+                                                      @NonNull String email,
+                                                      @NonNull String displayName,
+                                                      @Nullable Uri photoUrl) {
+                        OwnerProfile ownerProfile = new OwnerProfile(displayName, email, photoUrl);
+                        viewModel.persistVerifiedAccount(ownerProfile, () -> {
+                            if (!isActivityAlive()) return;
+                            showToast("Signed in as " + ownerProfile.email());
+                            if (bleAuthCoordinator != null) {
+                                bleAuthCoordinator.setLoggedInUserEmail(ownerProfile.email());
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onError(@NonNull String message) {
+                        showToast(message);
+                    }
+                }
+        );
+    }
+
+    private void setGoogleSignInLoading(boolean loading) {
+        if (btnGoogleSignUp != null) {
+            btnGoogleSignUp.setEnabled(!loading && isOnline);
+            btnGoogleSignUp.setAlpha(loading ? 0.5f : (isOnline ? 1.0f : 0.45f));
+        }
+        if (btnSignUp != null) {
+            btnSignUp.setEnabled(!loading && isOnline);
+            btnSignUp.setAlpha(loading ? 0.5f : (isOnline ? 1.0f : 0.45f));
+        }
+    }
+
+    private void renderOwnerAvatar(@Nullable Uri photoUri) {
+        if (imgOwnerAvatarIcon == null) return;
+        OwnerAvatarHelper.loadAvatar(
+                this,
+                imgOwnerAvatarIcon,
+                photoUri,
+                R.drawable.ic_person,
+                R.color.accent_blue,
+                2
+        );
     }
 }

@@ -26,11 +26,12 @@ public class AccountAccessEntity {
     @Ignore
     public AccountAccessEntity(
             @NonNull String email,
+            @NonNull String displayName,
             AuthRole role,
             long updatedAt
     ) {
         this.email = email;
-        this.displayName = deriveNameFromEmail(email);
+        this.displayName = displayName;
         setRoleEnum(role);
         this.updatedAt = updatedAt;
     }

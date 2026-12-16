@@ -7,6 +7,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.view.MotionEvent;
+import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -84,11 +85,12 @@ public class NearbyVehicleActivity extends Activity {
             return;
         }
         cancelPendingCallbacks();
+        setKeepScreenOn(false);
         setIntent(intent);
         isFinished = false;
         isEnteredNearby = false;
 
-        if (pulsingGlowView != null) {
+        if (pulsingGlowView != null && pulsingGlowView.getGlowState() == PulsingGlowView.GlowState.IDLE) {
             pulsingGlowView.resetForNewIntent();
         }
 
@@ -122,6 +124,7 @@ public class NearbyVehicleActivity extends Activity {
         super.onDestroy();
         NearbyVehicleEventBus.setListener(null);
         cancelPendingCallbacks();
+        setKeepScreenOn(false);
         finishRunnable = null;
         mainHandler.removeCallbacksAndMessages(null);
     }
@@ -141,17 +144,24 @@ public class NearbyVehicleActivity extends Activity {
 
         if (disconnectOnly) {
             isEnteredNearby = false;
+            setKeepScreenOn(false);
             if (pulsingGlowView != null) {
                 pulsingGlowView.setDisconnectColors();
             }
             return;
         }
 
+        setKeepScreenOn(true);
+
         if (isManualTrigger(intent)) {
             ActionUtil.transmitActionToPhone(this, Constants.FLIP_FLOP_PATH, "", currentVehicleId);
         }
 
-        scheduleStartPulse();
+        if (pulsingGlowView != null && pulsingGlowView.getGlowState() == PulsingGlowView.GlowState.SUCCESS_HOLD) {
+            pulsingGlowView.startPulsing();
+        } else {
+            scheduleStartPulse();
+        }
     }
 
     private boolean isDisconnectOnly(@Nullable Intent intent) {
@@ -192,6 +202,7 @@ public class NearbyVehicleActivity extends Activity {
             return;
         }
         isEnteredNearby = true;
+        setKeepScreenOn(true);
         if (pulsingGlowView != null) {
             pulsingGlowView.setNearbyColors();
         }
@@ -269,6 +280,7 @@ public class NearbyVehicleActivity extends Activity {
         cancelStartPulse();
         cancelAutoFinish();
         cancelFinishAfterFade();
+        setKeepScreenOn(false);
 
         if (pulsingGlowView != null) {
             pulsingGlowView.startFadeOut(
@@ -335,5 +347,15 @@ public class NearbyVehicleActivity extends Activity {
     private String extractTrimmedOrEmpty(@Nullable Intent intent, @NonNull String key) {
         String value = extractTrimmedOrNull(intent, key);
         return value != null ? value : "";
+    }
+
+    // This ensures that the watch doesn't go into AmbientMode while the PulsingGlow Animation is running.
+    // Else the FadeOut animation never happens; and showing the OS level activity switch animation (slide-right)
+    private void setKeepScreenOn(boolean keepOn) {
+        if (keepOn) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
     }
 }

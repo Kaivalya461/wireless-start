@@ -12,7 +12,20 @@
           "package_name": "in.kvapps.wirelessstart"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "354530702234-dmmc0u5l4jr61sciq1kj834cmpbk2lem.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "in.kvapps.wirelessstart",
+            "certificate_hash": "14b3d9be398d83ec1bb0aac6f072ee7870ec27fa"
+          }
+        },
+        {
+          "client_id": "354530702234-cvri8bv828ar5giemb49594rp4kog5eq.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyDgDSza6IILKzKLKYuUMeD-kIGf2y9jjMI"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "354530702234-cvri8bv828ar5giemb49594rp4kog5eq.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

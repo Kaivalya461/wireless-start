@@ -1,4 +1,8 @@
 package in.kvapps.wirelessstart.model;
 
-public record OwnerProfile(String name, String email) {
+import android.net.Uri;
+
+import org.jetbrains.annotations.Nullable;
+
+public record OwnerProfile(String name, String email, @Nullable Uri ownerPhotoUri) {
 }

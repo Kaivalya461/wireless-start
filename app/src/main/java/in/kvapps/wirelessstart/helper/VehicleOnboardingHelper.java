@@ -702,10 +702,7 @@ public class VehicleOnboardingHelper {
         int slotId = accessSlot.slotId();
         String hmacSecret = accessSlot.secretHex();
 
-        AuthRole roleForAccount = userEmail.equals(currentLoggedInUserEmail) ? AuthRole.OWNER : null;
-        AccountAccessEntity accountAccessEntity = new AccountAccessEntity(userEmail, roleForAccount, now);
-
-        accountAccessRepository.upsert(accountAccessEntity, () -> {
+        Runnable upsertVehicleAccessOnly = () -> {
             VehicleAccessEntity accessEntity = new VehicleAccessEntity(
                     vehicleId,
                     userEmail,
@@ -731,6 +728,21 @@ public class VehicleOnboardingHelper {
                         }
                     }
             );
+        };
+
+        accountAccessRepository.getByEmailAsync(userEmail, existingAccount -> {
+            if (existingAccount == null) {
+                AuthRole roleForAccount = userEmail.equals(currentLoggedInUserEmail) ? AuthRole.OWNER : null;
+                AccountAccessEntity accountAccessEntity = new AccountAccessEntity(
+                        userEmail,
+                        AccountAccessEntity.deriveNameFromEmail(userEmail),
+                        roleForAccount,
+                        now
+                );
+                accountAccessRepository.upsert(accountAccessEntity, upsertVehicleAccessOnly);
+            } else {
+                upsertVehicleAccessOnly.run();
+            }
         });
     }
 

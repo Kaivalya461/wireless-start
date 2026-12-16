@@ -20,7 +20,7 @@ public class MainActivity extends Activity {
 
     private Button btnStart, btnStop, btnOpenScheduler;
     private final Handler cooldownHandler = new Handler(Looper.getMainLooper());
-    private static final long STARTER_COOLDOWN_MS = 2000; // 2 seconds safety cooldown
+    private static final long STARTER_COOLDOWN_MS = 1000; // 1 second safety cooldown
     private static final int NOTIFICATION_PERMISSION_CODE = 101;
 
     @Override
@@ -63,7 +63,7 @@ public class MainActivity extends Activity {
         cooldownHandler.postDelayed(() -> {
             btnStop.setEnabled(true);
             btnStop.setAlpha(1.0f);
-        }, 1500);
+        }, 1000);
     }
 
     private void checkNotificationPermission() {

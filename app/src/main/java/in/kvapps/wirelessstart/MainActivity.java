@@ -1,6 +1,7 @@
 package in.kvapps.wirelessstart;
 
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -8,16 +9,21 @@ import android.text.SpannableString;
 import android.text.SpannableStringBuilder;
 import android.view.View;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.appcompat.widget.TooltipCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -44,8 +50,10 @@ import in.kvapps.wirelessstart.dto.CmdRequestDto;
 import in.kvapps.wirelessstart.enums.AuthRole;
 import in.kvapps.wirelessstart.enums.CommandActionType;
 import in.kvapps.wirelessstart.enums.ConnectionState;
+import in.kvapps.wirelessstart.helper.OwnerAvatarHelper;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleWithSettings;
+import in.kvapps.wirelessstart.repository.AccountAccessRepository;
 import in.kvapps.wirelessstart.repository.CommandLogsRepository;
 import in.kvapps.wirelessstart.repository.VehicleAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
@@ -61,6 +69,7 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
 
     // UI Controls
     private View cardLogSection, btnProfile;
+    private ImageView imgProfileIcon;
     private TextView txtLog;
     private ScrollView scrollLog;
     private ImageButton btnMenu;
@@ -76,6 +85,8 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     @Inject CommandLogsRepository commandLogRepository;
     @Inject DeviceProtocolHandler deviceProtocolHandler;
     @Inject VehicleAccessRepository vehicleAccessRepository;
+    @Inject AccountAccessRepository accountAccessRepository;
+    @Inject FirebaseAuth firebaseAuth;
 
     // Architecture & Helpers
     private VoltageDbHelper dbHelper;
@@ -114,6 +125,7 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
 
     private final ActivityResultLauncher<Intent> accountAccessLauncher =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                refreshProfileAvatar();
                 if (result.getResultCode() == RESULT_OK && result.getData() != null) {
                     String newVehicleId = result.getData().getStringExtra("EXTRA_NEW_VEHICLE_ID");
                     if (newVehicleId != null) {
@@ -129,6 +141,7 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
 
         initDependencies();
         initUiViews();
+        refreshProfileAvatar();
         loadStoredLogsForToday();
         setupClickListeners();
 
@@ -159,6 +172,7 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
         cardLogSection = findViewById(R.id.card_log_section);
         recyclerVehicles = findViewById(R.id.recycler_vehicles);
         btnProfile = findViewById(R.id.btn_profile);
+        imgProfileIcon = findViewById(R.id.img_profile_icon);
         TooltipCompat.setTooltipText(btnProfile, "Account & Vehicle Access");
 
         vehicleAdapter = new VehicleAdapter(new VehicleAdapter.VehicleActionListener() {
@@ -235,6 +249,7 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     protected void onResume() {
         super.onResume();
         isAppInForeground = true;
+        refreshProfileAvatar();
         connectionManager.register();
         deviceProtocolHandler.setListener(getDPHListener());
 
@@ -290,43 +305,46 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     // --- Actions & Helpers ---
     private void handleStartAction(Vehicle vehicle) {
         long actionStartedAt = System.currentTimeMillis();
-        vehicleAdapter.triggerCooldown(vehicle, 2000);
+        vehicleAdapter.triggerCooldown(vehicle, 1000);
 
-        bleCommandManager.sendCommand(new CmdRequestDto(
+        var request = new CmdRequestDto(
                 vehicle.getMacAddress(),
                 CommandActionType.PRIMARY,
                 false,
                 resultPayload -> handleCommandResult(resultPayload, false),
                 actionStartedAt,
                 CommandSource.PHONE
-        ));
+        );
+        bleCommandManager.sendCommand(request, vehicle);
     }
 
     private void handleStopAction(Vehicle vehicle) {
         long actionStartedAt = System.currentTimeMillis();
-        vehicleAdapter.triggerCooldown(vehicle, 2000);
+        vehicleAdapter.triggerCooldown(vehicle, 1000);
 
-        bleCommandManager.sendCommand(new CmdRequestDto(
+        var request = new CmdRequestDto(
                 vehicle.getMacAddress(),
                 CommandActionType.SECONDARY,
                 false,
                 resultPayload -> handleCommandResult(resultPayload, false),
                 actionStartedAt,
                 CommandSource.PHONE
-        ));
+        );
+        bleCommandManager.sendCommand(request, vehicle);
     }
 
     private void handlePowerSwitchAction(Vehicle vehicle, boolean switchState) {
         long actionStartedAt = System.currentTimeMillis();
 
-        bleCommandManager.sendCommand(new CmdRequestDto(
+        var request = new CmdRequestDto(
                 vehicle.getMacAddress(),
                 CommandActionType.TERTIARY,
                 switchState,
                 resultPayload -> handlePowerSwitchResult(vehicle, switchState, resultPayload),
                 actionStartedAt,
                 CommandSource.PHONE
-        ));
+        );
+        bleCommandManager.sendCommand(request, vehicle);
     }
 
     private void handleCommandResult(CmdExecResultData resultPayload, boolean isWatch) {
@@ -559,5 +577,37 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
 
     public DeviceProtocolHandler.ProtocolListener getDPHListener() {
         return protocolListener;
+    }
+
+    private void refreshProfileAvatar() {
+        if (imgProfileIcon == null) return;
+
+        FirebaseUser currentUser = firebaseAuth != null ? firebaseAuth.getCurrentUser() : null;
+        Uri authPhotoUri = currentUser != null ? currentUser.getPhotoUrl() : null;
+
+        if (accountAccessRepository != null) {
+            accountAccessRepository.getOwnerAccountAsync(ownerAccount -> {
+                if (isFinishing() || isDestroyed() || imgProfileIcon == null) return;
+                if (ownerAccount == null) {
+                    renderProfileAvatar(null);
+                    return;
+                }
+                renderProfileAvatar(authPhotoUri);
+            });
+        } else {
+            renderProfileAvatar(authPhotoUri);
+        }
+    }
+
+    private void renderProfileAvatar(@Nullable Uri photoUri) {
+        if (imgProfileIcon == null) return;
+        OwnerAvatarHelper.loadAvatar(
+                this,
+                imgProfileIcon,
+                photoUri,
+                R.drawable.ic_person,
+                R.color.accent_blue,
+                2
+        );
     }
 }

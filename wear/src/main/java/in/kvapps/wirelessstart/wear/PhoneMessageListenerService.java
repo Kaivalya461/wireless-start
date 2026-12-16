@@ -122,8 +122,11 @@ public class PhoneMessageListenerService extends WearableListenerService {
                     intent.putExtra(EXTRA_VEHICLE_ID, payload.getVehicleId());
                     intent.putExtra(EXTRA_VEHICLE_NAME, vehicleName);
                     intent.putExtra(EXTRA_MANUAL_TRIGGER, false);
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    startActivity(intent);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    android.os.Bundle readyOptions = android.app.ActivityOptions
+                            .makeCustomAnimation(this, R.anim.no_anim, R.anim.no_anim)
+                            .toBundle();
+                    startActivity(intent, readyOptions);
 
                     triggerDoubleVibrate(this);
                     break;
@@ -138,7 +141,10 @@ public class PhoneMessageListenerService extends WearableListenerService {
                     disconnectIntent.putExtra(EXTRA_MANUAL_TRIGGER, false);
                     disconnectIntent.putExtra(EXTRA_DISCONNECT_ONLY, true);
                     disconnectIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                    startActivity(disconnectIntent);
+                    android.os.Bundle disconnectOptions = android.app.ActivityOptions
+                            .makeCustomAnimation(this, R.anim.no_anim, R.anim.no_anim)
+                            .toBundle();
+                    startActivity(disconnectIntent, disconnectOptions);
 
                     NearbyVehicleEventBus.notifyDisconnect(payload);
                     break;
@@ -240,12 +246,13 @@ public class PhoneMessageListenerService extends WearableListenerService {
 //            }
 
             // Check if payload is valid, connected,
-            // If enteredNearby event and received within the last 7 seconds -> Start the NearbyVehiclePulse Animation
+            // If enteredNearby event and received within the last 70 seconds -> Start the NearbyVehiclePulse Animation
             // else if exitedNearby event -> Notify to stop the NearbyVehiclePulse Animation
+            // Extended to 70secs, for some reason the watch and phone wall clocks are more than 10sec apart
             if (nearbyVehicle != null && nearbyVehicle.isConnected()) {
                 long currentTime = System.currentTimeMillis();
                 long ageMs = currentTime - nearbyVehicle.getTimestamp();
-                if (VehicleNearbyEvent.ENTERED_NEARBY.equals(nearbyVehicle.getEvent()) && (ageMs <= 7000L)) {
+                if (VehicleNearbyEvent.ENTERED_NEARBY.equals(nearbyVehicle.getEvent()) && (ageMs <= 70000L)) {
                     Log.d(TAG, "Nearby Vehicle: " + nearbyVehicle.getVehicleName()
                             + " (RSSI: " + nearbyVehicle.getRssi() + ", ageMs: " + ageMs + ")");
                     // Trigger animation activity on connection

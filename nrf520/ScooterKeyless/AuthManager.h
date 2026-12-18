@@ -36,6 +36,7 @@ uint8_t authCountActiveSlots();
 bool    authGenerateChallenge(uint8_t outNonce[NONCE_LEN]);
 bool    authVerifyResponse(uint8_t slotId, const uint8_t providedMac[HMAC_TAG_LEN]);
 bool    authClaimOwner(AuthSlot* outSlot);
+bool    authRollbackPendingClaim();
 bool    authAddTrustedUser(AuthSlot* outSlot);
 bool    authRevokeSlot(uint8_t slotId);
 bool    authResetAllSlots();

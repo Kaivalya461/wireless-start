@@ -1,36 +1,25 @@
 #include "BleManager.h"
+#include "BleInit.h"
 #include "AuthManager.h"
-#include <bluefruit.h>
 #include "Relay.h"
 #include "ConfigManager.h"
 #include <time.h>
 #include <string.h>
 #include "BatteryManager.h"
 
-// UUIDs mapped for Adafruit Bluefruit format
-#define SERVICE_UUID        "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
-#define CHARACTERISTIC_UUID "beb5483e-36e1-4688-b7f5-ea07361b26a8"
-
 const unsigned long DEFAULT_UNLOCK_PULSE_MS = 500;
-const unsigned long DEFAULT_LOCK_PULSE_MS   = 500;
 
 static const uint8_t CMD_ADD_TRUSTED_USER = 0x21;
 static const uint8_t CMD_REVOKE_SLOT      = 0x22;
 static const uint8_t CMD_GET_ALL_SLOTS    = 0x23;
+static const uint8_t CMD_RESET_ALL_SLOTS  = 0x24;
 
-static const uint8_t ACK_STATUS_SUCCESS     = 0x00;
-static const uint8_t ACK_STATUS_FAILED      = 0x81;
-static const uint8_t ACK_STATUS_AUTH_FAILED = 0x82;
-static const uint8_t ACK_STATUS_SLOTS_FULL  = 0x83;
+static const uint8_t ACK_STATUS_SUCCESS         = 0x00;
+static const uint8_t ACK_STATUS_FAILED          = 0x81;
+static const uint8_t ACK_STATUS_AUTH_FAILED     = 0x82;
+static const uint8_t ACK_STATUS_SLOTS_FULL      = 0x83;
 static const uint8_t ACK_STATUS_UNAUTHORIZED    = 0x84;
 static const uint8_t ACK_STATUS_UNAUTHENTICATED = 0x85;
-
-// BLE Service and Characteristic
-BLEService scooterService(SERVICE_UUID);
-BLECharacteristic customCharacteristic(CHARACTERISTIC_UUID);
-
-bool bleConnected = false;
-static uint16_t currentConnHandle = BLE_CONN_HANDLE_INVALID;
 
 // Unauthenticated connection timeout (10 seconds)
 static bool unauthDisconnectArmed = false;
@@ -42,11 +31,6 @@ static bool pendingOwnerClaimConfirm = false;
 static unsigned long ownerClaimDeadlineMs = 0;
 static const unsigned long CLAIM_GET_CONFIG_TIMEOUT_MS = 15000UL;
 
-// Config to Lock and set Power Relay OFF on ble disconnect
-bool pendingPowerRelayOff = false;
-unsigned long powerRelayOffTriggerTime = 0;
-const unsigned long POWER_RELAY_OFF_DELAY_MS = 1200;
-
 // Forward declarations
 void handleIncomingCommand(const uint8_t* data, size_t length);
 void transmitPowerStateToApp();
@@ -55,7 +39,12 @@ String getStoredDeviceName() {
     return String(currentConfig.deviceName);
 }
 
-static void disarmUnauthTimeout() {
+void armUnauthTimeout() {
+    unauthConnectTime = millis();
+    unauthDisconnectArmed = true;
+}
+
+void disarmUnauthTimeout() {
     unauthDisconnectArmed = false;
 }
 
@@ -64,11 +53,11 @@ static void armOwnerClaimConfirmTimeout() {
     ownerClaimDeadlineMs = millis() + CLAIM_GET_CONFIG_TIMEOUT_MS;
 }
 
-static void disarmOwnerClaimConfirmTimeout() {
+void disarmOwnerClaimConfirmTimeout() {
     pendingOwnerClaimConfirm = false;
 }
 
-static void resetUnconfirmedOwnerClaim(const char* reason) {
+void resetUnconfirmedOwnerClaim(const char* reason) {
     if (!pendingOwnerClaimConfirm) return;
     pendingOwnerClaimConfirm = false;
     authRollbackPendingClaim();
@@ -84,6 +73,24 @@ static void resetUnconfirmedOwnerClaim(const char* reason) {
 
     if (shouldDisconnect) {
         Bluefruit.disconnect(hdl);
+    }
+}
+
+static void notifySlotPayload(const uint8_t* data, size_t len) {
+    if (!bleConnected || data == nullptr || len == 0) return;
+    if (!slotCharacteristic.notify(data, len)) {
+        if (Serial) {
+            Serial.println(">>> WARNING: slotCharacteristic.notify() queue full or CCCD disabled.");
+        }
+    }
+}
+
+static void notifyAuthPayload(const uint8_t* data, size_t len) {
+    if (!bleConnected || data == nullptr || len == 0) return;
+    if (!hmacAuthChar.notify(data, len)) {
+        if (Serial) {
+            Serial.println(">>> WARNING: hmacAuthChar.notify() queue full or CCCD disabled.");
+        }
     }
 }
 
@@ -105,17 +112,18 @@ static void sendAuthChallenge() {
     memcpy(pkt + prefixLen, nonce, NONCE_LEN);
     memset(nonce, 0, NONCE_LEN);
 
-    customCharacteristic.notify(pkt, sizeof(pkt));
-    if (Serial) Serial.println(">>> Sent AUTH_CHALLENGE nonce");
+    notifyAuthPayload(pkt, sizeof(pkt));
+    if (Serial) Serial.println(">>> Sent AUTH_CHALLENGE nonce on hmacAuthChar");
 }
 
 static void sendAuthResult(bool ok) {
     if (!bleConnected) return;
     const char* msg = ok ? "AUTH_OK" : "AUTH_FAIL";
-    customCharacteristic.notify((const uint8_t*)msg, strlen(msg));
+    notifyAuthPayload((const uint8_t*)msg, strlen(msg));
     if (Serial) {
         Serial.print(">>> Sent ");
-        Serial.println(msg);
+        Serial.print(msg);
+        Serial.println(" on hmacAuthChar");
     }
 }
 
@@ -131,7 +139,7 @@ static void sendSlotProvisioned(const AuthSlot* slot) {
     pkt[prefixLen + 1] = slot->role;
     memcpy(pkt + prefixLen + 2, slot->secret, HMAC_KEY_LEN);
 
-    customCharacteristic.notify(pkt, sizeof(pkt));
+    notifySlotPayload(pkt, sizeof(pkt));
 }
 
 static void sendAllSlots() {
@@ -141,10 +149,10 @@ static void sendAllSlots() {
     for (uint8_t i = 0; i < MAX_AUTH_SLOTS; i++) {
         const AuthSlot& slot = currentConfig.authSlots[i];
         uint8_t slotId = (slot.slotId != 0) ? slot.slotId : (uint8_t)(i + 1);
-        uint8_t role   = slot.active ? slot.role : slot.role; // AUTH_ROLE_OWNER/TRUSTED when active, AUTH_ROLE_REVOKED or AUTH_ROLE_NONE when inactive
+        uint8_t role   = slot.role;
 
         String entry = "SLOT:" + String(slotId) + "," + String(role);
-        customCharacteristic.notify((const uint8_t*)entry.c_str(), entry.length());
+        notifySlotPayload((const uint8_t*)entry.c_str(), entry.length());
         delay(15);
     }
 }
@@ -153,11 +161,17 @@ void sendAppAck(uint8_t cmdId, uint8_t seqId, uint8_t status) {
     if (!bleConnected || seqId == 0) return;
     bool isErrorStatus = (status == ACK_STATUS_FAILED
                           || status == ACK_STATUS_AUTH_FAILED
-                          || status == ACK_STATUS_SLOTS_FULL);
+                          || status == ACK_STATUS_SLOTS_FULL
+                          || status == ACK_STATUS_UNAUTHORIZED
+                          || status == ACK_STATUS_UNAUTHENTICATED);
     if (!isErrorStatus && !authIsAuthenticated()) return;
 
     uint8_t ackPayload[3] = { cmdId, seqId, status };
-    customCharacteristic.notify(ackPayload, sizeof(ackPayload));
+    if (!ackCharacteristic.notify(ackPayload, sizeof(ackPayload))) {
+        if (Serial) {
+            Serial.println(">>> WARNING: ackCharacteristic.notify() queue full or CCCD disabled.");
+        }
+    }
 
     if (Serial) {
         Serial.print("Sent ACK -> Cmd: 0x"); Serial.print(cmdId, HEX);
@@ -167,6 +181,7 @@ void sendAppAck(uint8_t cmdId, uint8_t seqId, uint8_t status) {
 }
 
 void characteristic_write_callback(uint16_t conn_hdl, BLECharacteristic* chr, uint8_t* data, uint16_t length) {
+    (void)chr;
     if (conn_hdl != BLE_CONN_HANDLE_INVALID) {
         currentConnHandle = conn_hdl;
     }
@@ -260,15 +275,6 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
         return;
     }
 
-    // 1c. Plain-text GET_CONFIG (without [cmdId, seqId] framing)
-    const char getCfgText[] = "GET_CONFIG";
-    const size_t getCfgLen = sizeof(getCfgText) - 1;
-    if (length == getCfgLen && memcmp(data, getCfgText, getCfgLen) == 0) {
-        disarmOwnerClaimConfirmTimeout();
-        transmitConfigToApp(); // works with unauthenticated
-        return;
-    }
-
     // Require structured ACK-tracked packet format: [cmdId (0x01..0x30), seqId, ...payload]
     if (length < 2 || data[0] < 0x01 || data[0] > 0x30) {
         if (Serial) Serial.println(">>> Rejected malformed or unframed packet.");
@@ -291,8 +297,7 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
         if (claimed) {
             disarmUnauthTimeout();
         }
-        // No need to send AckStatus in case of CLAIM_OWNER, handleClaimOwner sends it's own notification
-        // sendAppAck(cmdId, seqId, claimed ? ACK_STATUS_SUCCESS : ACK_STATUS_AUTH_FAILED);
+        sendAppAck(cmdId, seqId, claimed ? ACK_STATUS_SUCCESS : ACK_STATUS_AUTH_FAILED);
         return;
     }
 
@@ -301,7 +306,7 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
         if (Serial) Serial.println(">>> Rejected unauthenticated command.");
         const char* err = "ERR:UNAUTHENTICATED";
         customCharacteristic.notify((const uint8_t*)err, strlen(err));
-        sendAppAck(cmdId, seqId, ACK_STATUS_AUTH_FAILED); // Should send UNAUTHENTICATED instead of AUTH_FAILED
+        sendAppAck(cmdId, seqId, ACK_STATUS_UNAUTHENTICATED);
         return;
     }
 
@@ -392,10 +397,8 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
 
         case CMD_ADD_TRUSTED_USER: // 0x21
             if (!authIsOwner()) {
-                const char* err = "ERR:UNAUTHORIZED";
-                customCharacteristic.notify((const uint8_t*)err, strlen(err));
                 executionSuccess = false;
-                ackStatus = ACK_STATUS_AUTH_FAILED;
+                ackStatus = ACK_STATUS_UNAUTHORIZED;
             } else {
                 AuthSlot provisioned;
                 memset(&provisioned, 0, sizeof(provisioned));
@@ -404,7 +407,7 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
                     sendSlotProvisioned(&provisioned);
                 } else {
                     const char* err = "ERR:NO_FREE_SLOT";
-                    customCharacteristic.notify((const uint8_t*)err, strlen(err));
+                    notifySlotPayload((const uint8_t*)err, strlen(err));
                     executionSuccess = false;
                     ackStatus = (authCountActiveSlots() >= MAX_AUTH_SLOTS)
                                 ? ACK_STATUS_SLOTS_FULL
@@ -416,10 +419,8 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
 
         case CMD_REVOKE_SLOT: // 0x22
             if (!authIsOwner()) {
-                const char* err = "ERR:UNAUTHORIZED";
-                customCharacteristic.notify((const uint8_t*)err, strlen(err));
                 executionSuccess = false;
-                ackStatus = ACK_STATUS_AUTH_FAILED;
+                ackStatus = ACK_STATUS_UNAUTHORIZED;
             } else {
                 uint8_t slotId = 0;
                 if (length >= 3) {
@@ -432,10 +433,10 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
                 bool ok = (slotId > 0 && slotId <= MAX_AUTH_SLOTS && authRevokeSlot(slotId));
                 if (ok) {
                     String resp = "SLOT_REVOKED:" + String(slotId);
-                    customCharacteristic.notify((const uint8_t*)resp.c_str(), resp.length());
+                    notifySlotPayload((const uint8_t*)resp.c_str(), resp.length());
                 } else {
                     const char* err = "ERR:SLOT_NOT_FOUND";
-                    customCharacteristic.notify((const uint8_t*)err, strlen(err));
+                    notifySlotPayload((const uint8_t*)err, strlen(err));
                     executionSuccess = false;
                 }
             }
@@ -443,12 +444,30 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
 
         case CMD_GET_ALL_SLOTS: // 0x23
             if (!authIsOwner()) {
-                const char* err = "ERR:UNAUTHORIZED";
-                customCharacteristic.notify((const uint8_t*)err, strlen(err));
                 executionSuccess = false;
-                ackStatus = ACK_STATUS_AUTH_FAILED;
+                ackStatus = ACK_STATUS_UNAUTHORIZED;
             } else {
                 sendAllSlots();
+            }
+            break;
+
+        case CMD_RESET_ALL_SLOTS: // 0x24
+            if (!authIsOwner()) {
+                executionSuccess = false;
+                ackStatus = ACK_STATUS_UNAUTHORIZED;
+            } else {
+                bool ok = authResetAllSlots();
+                if (ok) {
+                    sendAppAck(cmdId, seqId, ackStatus); // Send Success Ack.
+                    authResetSession();
+                    delay(25);
+                    if (bleConnected && currentConnHandle != BLE_CONN_HANDLE_INVALID) {
+                        Bluefruit.disconnect(currentConnHandle);
+                    }
+                    return;
+                } else {
+                    executionSuccess = false;
+                }
             }
             break;
 
@@ -457,87 +476,10 @@ void handleIncomingCommand(const uint8_t* data, size_t length) {
             break;
     }
 
-    if (cmdId != 0x14 && cmdId != 0x16) {
-        if (!executionSuccess && ackStatus == ACK_STATUS_SUCCESS) {
-            ackStatus = ACK_STATUS_FAILED;
-        }
-        sendAppAck(cmdId, seqId, ackStatus);
+    if (!executionSuccess && ackStatus == ACK_STATUS_SUCCESS) {
+        ackStatus = ACK_STATUS_FAILED;
     }
-}
-
-void connect_callback(uint16_t conn_handle) {
-    BLEConnection* conn = Bluefruit.Connection(conn_handle);
-
-    currentConnHandle = conn_handle;
-    bleConnected = true;
-    disarmOwnerClaimConfirmTimeout();
-    authResetSession();
-    pendingPowerRelayOff = false;
-
-    unauthConnectTime = millis();
-    unauthDisconnectArmed = true;
-
-    if (Serial) Serial.println(">>> App Connected! Waiting for AUTH_REQ (10s auth window)...");
-}
-
-void disconnect_callback(uint16_t conn_handle, uint8_t reason) {
-    bool wasPowerOn = (digitalRead(POWER_RELAY_PIN) != LOW);
-
-    resetUnconfirmedOwnerClaim("BLE disconnected");
-    bleConnected = false;
-    currentConnHandle = BLE_CONN_HANDLE_INVALID;
-    unauthDisconnectArmed = false;
-    authResetSession();
-
-    if (wasPowerOn) {
-        requestRelayPulse(LOCK_RELAY_PIN, DEFAULT_LOCK_PULSE_MS);
-        pendingPowerRelayOff = true;
-        powerRelayOffTriggerTime = millis();
-        if (Serial) {
-            Serial.println(">>> Power was ON on disconnect; LOCK triggered. Power relay will turn OFF in 1.2s...");
-        }
-    } else if (Serial) {
-        Serial.println(">>> Power already OFF on disconnect; skipping LOCK sequence.");
-    }
-}
-
-void initBle() {
-    Bluefruit.configPrphBandwidth(BANDWIDTH_MAX);
-    Bluefruit.configPrphConn(247, BLE_GAP_EVENT_LENGTH_DEFAULT, BLE_GATTS_HVN_TX_QUEUE_SIZE_DEFAULT, BLE_GATTC_WRITE_CMD_TX_QUEUE_SIZE_DEFAULT);
-    Bluefruit.begin();
-    Bluefruit.setTxPower(4);
-
-    // --- POWER OPTIMIZATION: Disable the automatic connection/status LED ---
-    Bluefruit.autoConnLed(false);
-
-    String savedDeviceName = getStoredDeviceName();
-    Bluefruit.setName(savedDeviceName.c_str());
-
-    Bluefruit.Periph.setConnectCallback(connect_callback);
-    Bluefruit.Periph.setDisconnectCallback(disconnect_callback);
-
-    scooterService.begin();
-
-    customCharacteristic.setProperties(CHR_PROPS_READ | CHR_PROPS_WRITE | CHR_PROPS_WRITE_WO_RESP | CHR_PROPS_NOTIFY);
-    customCharacteristic.setPermission(SECMODE_OPEN, SECMODE_OPEN);
-    customCharacteristic.setMaxLen(247);
-    customCharacteristic.setWriteCallback(characteristic_write_callback);
-    customCharacteristic.begin();
-
-    Bluefruit.Advertising.addFlags(BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE);
-    Bluefruit.Advertising.addTxPower();
-    Bluefruit.Advertising.addService(scooterService);
-    Bluefruit.ScanResponse.addName();
-
-    Bluefruit.Advertising.restartOnDisconnect(true);
-    Bluefruit.Advertising.setInterval(160, 320); // 100ms - 200ms interval
-    Bluefruit.Advertising.setFastTimeout(30);
-    Bluefruit.Advertising.start(0);
-
-    if (Serial) {
-        Serial.print(">>> Ultra-Low Power BLE Initialized: ");
-        Serial.println(savedDeviceName);
-    }
+    sendAppAck(cmdId, seqId, ackStatus);
 }
 
 bool isBleClientConnected() {
@@ -549,7 +491,7 @@ bool isBleClientAuthenticated() {
 }
 
 void updateBleAdvertisingState() {
-    // Handled automatically via async Bluefruit callbacks
+    // Nothing here. Blank Method to maintain consistency between nrf52 and ESP32
 }
 
 void transmitBatteryTelemetry(uint16_t mvPayload) {
@@ -568,13 +510,7 @@ void setDeviceName(String newName) {
     saveConfig(); // Save permanently to flash
 
     // --- Instantly update BLE advertising name live ---
-    Bluefruit.setName(currentConfig.deviceName);
-
-    // Optional: Restart advertising so nearby phones see the new name immediately
-    if (Bluefruit.Advertising.isRunning()) {
-        Bluefruit.Advertising.stop();
-        Bluefruit.Advertising.start(0);
-    }
+    restartBleAdvertisingWithName(currentConfig.deviceName);
 
     if (Serial) {
         Serial.print(">>> Device Name updated live & saved to flash: ");
@@ -618,11 +554,12 @@ void updateAuthTimeout() {
 
 void updateOwnerClaimTimeout() {
     if (pendingOwnerClaimConfirm && (long)(millis() - ownerClaimDeadlineMs) >= 0) {
-        resetUnconfirmedOwnerClaim("GET_CONFIG timeout");
-        if (bleConnected) {
+        bool canNotify = bleConnected && (currentConnHandle != BLE_CONN_HANDLE_INVALID);
+        if (canNotify) {
             const char* msg = "ERR:CLAIM_TIMEOUT";
             customCharacteristic.notify((const uint8_t*)msg, strlen(msg));
         }
+        resetUnconfirmedOwnerClaim("GET_CONFIG timeout");
     }
 }
 
@@ -633,7 +570,7 @@ void updateOnDisconnect() {
     if (pendingPowerRelayOff && (millis() - powerRelayOffTriggerTime >= POWER_RELAY_OFF_DELAY_MS)) {
         pendingPowerRelayOff = false;
 
-        // Safely cut power after the lock pulse has completely finished
+        // Safely cut power to the lock system after the lock pulse has completely finished
         setRelayState(POWER_RELAY_PIN, false);
         transmitPowerStateToApp();
 

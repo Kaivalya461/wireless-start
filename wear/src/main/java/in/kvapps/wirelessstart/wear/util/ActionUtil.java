@@ -27,9 +27,9 @@ public class ActionUtil {
     public static void transmitActionToPhone(@NonNull Context context,
                                              @NonNull String targetPath,
                                              @Nullable String promptText,
-                                             @Nullable String vehicleId) {
+                                             @Nullable String vehicleMac) {
         long effectiveStartTime = SystemClock.elapsedRealtime();
-        byte[] payload = buildActionPayload(vehicleId, effectiveStartTime);
+        byte[] payload = buildActionPayload(vehicleMac, effectiveStartTime);
 
         Task<CapabilityInfo> lookupTask = Wearable.getCapabilityClient(context)
                 .getCapability("dio_phone_app", CapabilityClient.FILTER_REACHABLE);
@@ -82,8 +82,8 @@ public class ActionUtil {
     }
 
     @NonNull
-    private static byte[] buildActionPayload(@Nullable String vehicleId, long actionStartTime) {
-        String cleanId = (vehicleId != null) ? vehicleId.trim() : "";
+    private static byte[] buildActionPayload(@Nullable String vehicleMac, long actionStartTime) {
+        String cleanId = (vehicleMac != null) ? vehicleMac.trim() : "";
         String wireValue = cleanId + "|" + actionStartTime;
         return wireValue.getBytes(StandardCharsets.UTF_8);
     }

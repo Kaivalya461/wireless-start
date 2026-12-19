@@ -1,9 +1,7 @@
 package in.kvapps.wirelessstart.wear;
 
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
@@ -12,11 +10,8 @@ import android.os.VibratorManager;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
-import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester;
 
-import com.google.android.gms.wearable.DataEvent;
 import com.google.android.gms.wearable.DataEventBuffer;
-import com.google.android.gms.wearable.DataMapItem;
 import com.google.android.gms.wearable.MessageEvent;
 import com.google.android.gms.wearable.WearableListenerService;
 import com.google.gson.Gson;
@@ -28,7 +23,6 @@ import in.kvapps.wirelessstart.shared.enums.CommandSource;
 import in.kvapps.wirelessstart.shared.enums.VehicleNearbyEvent;
 import in.kvapps.wirelessstart.shared.model.ActionResultPayload;
 import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
-import in.kvapps.wirelessstart.wear.complication.WirelessStartComplicationService;
 import in.kvapps.wirelessstart.wear.pubsub.NearbyVehicleEventBus;
 import in.kvapps.wirelessstart.wear.pubsub.StartEventBus;
 import in.kvapps.wirelessstart.wear.util.CommandLogUtil;
@@ -36,8 +30,8 @@ import in.kvapps.wirelessstart.wear.util.CommandLogUtil;
 // Listener to consume messages sent by Phone App
 public class PhoneMessageListenerService extends WearableListenerService {
     private static final String TAG = Constants.PHONE_DATA_LAYER_TAG;
-    public static final String EXTRA_VEHICLE_ID = "extra_vehicle_id";
     public static final String EXTRA_VEHICLE_NAME = "extra_vehicle_name";
+    public static final String EXTRA_VEHICLE_MAC = "extra_vehicle_mac";
     public static final String EXTRA_MANUAL_TRIGGER = "extra_manual_trigger";
     public static final String EXTRA_DISCONNECT_ONLY = "extra_disconnect_only";
 
@@ -108,7 +102,7 @@ public class PhoneMessageListenerService extends WearableListenerService {
 
             String vehicleName = payload.getVehicleName() != null
                     ? payload.getVehicleName()
-                    : payload.getVehicleId();
+                    : payload.getVehicleMac();
 
             switch (payload.getEvent()) {
                 case CONNECT:
@@ -117,16 +111,20 @@ public class PhoneMessageListenerService extends WearableListenerService {
                 case READY:
                     Log.d(TAG, "Vehicle event -> READY: " + vehicleName);
 
-                    // Trigger animation activity on connection
-                    Intent intent = new Intent(this, NearbyVehicleActivity.class);
-                    intent.putExtra(EXTRA_VEHICLE_ID, payload.getVehicleId());
-                    intent.putExtra(EXTRA_VEHICLE_NAME, vehicleName);
-                    intent.putExtra(EXTRA_MANUAL_TRIGGER, false);
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                    android.os.Bundle readyOptions = android.app.ActivityOptions
-                            .makeCustomAnimation(this, R.anim.no_anim, R.anim.no_anim)
-                            .toBundle();
-                    startActivity(intent, readyOptions);
+                    if (!MainActivity.isMainActivityInForeground()) {
+                        // Trigger animation activity on connection
+                        Intent intent = new Intent(this, NearbyVehicleActivity.class);
+                        intent.putExtra(EXTRA_VEHICLE_MAC, payload.getVehicleMac());
+                        intent.putExtra(EXTRA_VEHICLE_NAME, vehicleName);
+                        intent.putExtra(EXTRA_MANUAL_TRIGGER, false);
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                        android.os.Bundle readyOptions = android.app.ActivityOptions
+                                .makeCustomAnimation(this, R.anim.no_anim, R.anim.no_anim)
+                                .toBundle();
+                        startActivity(intent, readyOptions);
+                    } else {
+                        Log.d(TAG, "Skipping NearbyVehicleActivity on READY because MainActivity is in foreground");
+                    }
 
                     triggerDoubleVibrate(this);
                     break;
@@ -135,16 +133,20 @@ public class PhoneMessageListenerService extends WearableListenerService {
                     Log.d(TAG, "Vehicle event -> DISCONNECT: " + vehicleName);
                     triggerDisconnectVibrate(this);
 
-                    Intent disconnectIntent = new Intent(this, NearbyVehicleActivity.class);
-                    disconnectIntent.putExtra(EXTRA_VEHICLE_ID, payload.getVehicleId());
-                    disconnectIntent.putExtra(EXTRA_VEHICLE_NAME, vehicleName);
-                    disconnectIntent.putExtra(EXTRA_MANUAL_TRIGGER, false);
-                    disconnectIntent.putExtra(EXTRA_DISCONNECT_ONLY, true);
-                    disconnectIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                    android.os.Bundle disconnectOptions = android.app.ActivityOptions
-                            .makeCustomAnimation(this, R.anim.no_anim, R.anim.no_anim)
-                            .toBundle();
-                    startActivity(disconnectIntent, disconnectOptions);
+                    if (!MainActivity.isMainActivityInForeground()) {
+                        Intent disconnectIntent = new Intent(this, NearbyVehicleActivity.class);
+                        disconnectIntent.putExtra(EXTRA_VEHICLE_MAC, payload.getVehicleMac());
+                        disconnectIntent.putExtra(EXTRA_VEHICLE_NAME, vehicleName);
+                        disconnectIntent.putExtra(EXTRA_MANUAL_TRIGGER, false);
+                        disconnectIntent.putExtra(EXTRA_DISCONNECT_ONLY, true);
+                        disconnectIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                        android.os.Bundle disconnectOptions = android.app.ActivityOptions
+                                .makeCustomAnimation(this, R.anim.no_anim, R.anim.no_anim)
+                                .toBundle();
+                        startActivity(disconnectIntent, disconnectOptions);
+                    } else {
+                        Log.d(TAG, "Skipping NearbyVehicleActivity on DISCONNECT because MainActivity is in foreground");
+                    }
 
                     NearbyVehicleEventBus.notifyDisconnect(payload);
                     break;
@@ -169,31 +171,7 @@ public class PhoneMessageListenerService extends WearableListenerService {
     public void onDataChanged(@NonNull DataEventBuffer dataEvents) {
         super.onDataChanged(dataEvents);
         Log.i(TAG, "CONN Status update received ........ ");
-
-        for (DataEvent event : dataEvents) {
-            if (event.getType() == DataEvent.TYPE_CHANGED) {
-                String path = event.getDataItem().getUri().getPath();
-                if (Constants.TARGET_DEVICE_CONNECTION_STATUS.equals(path)) {
-
-                    DataMapItem dataMapItem = DataMapItem.fromDataItem(event.getDataItem());
-                    boolean isConnected = dataMapItem.getDataMap().getBoolean("is_connected");
-                    String statusText = dataMapItem.getDataMap().getString("status_text");
-
-                    // Save state locally on the watch
-                    SharedPreferences prefs = getSharedPreferences("wear_prefs", Context.MODE_PRIVATE);
-                    prefs.edit()
-                            .putBoolean("is_connected", isConnected)
-                            .putString("status_text", statusText)
-                            .apply();
-
-                    // Force update the watch complication using requestUpdateAll()
-                    ComplicationDataSourceUpdateRequester.create(
-                            this,
-                            new ComponentName(this, WirelessStartComplicationService.class)
-                    ).requestUpdateAll();
-                }
-            }
-        }
+        WearVehicleConnectionManager.getInstance(this).handleDataEvents(dataEvents);
     }
 
     private void triggerDoubleVibrate(Context context) {

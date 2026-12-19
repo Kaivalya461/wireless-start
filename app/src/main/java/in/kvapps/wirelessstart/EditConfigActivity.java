@@ -34,10 +34,12 @@ import in.kvapps.wirelessstart.ble.BleDeviceSession;
 import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.ble.ConnectionStateRepository;
 import in.kvapps.wirelessstart.ble.VehicleDistanceManager;
+import in.kvapps.wirelessstart.ble.VehicleEventRepository;
 import in.kvapps.wirelessstart.ble.security.TrustedUserStore;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.enums.AuthRole;
 import in.kvapps.wirelessstart.enums.VehicleControlType;
+import in.kvapps.wirelessstart.enums.VehicleEventType;
 import in.kvapps.wirelessstart.helper.WirelessStartFirestoreHelper;
 import in.kvapps.wirelessstart.model.AccountAccessEntity;
 import in.kvapps.wirelessstart.model.Vehicle;
@@ -283,6 +285,7 @@ public class EditConfigActivity extends AppCompatActivity {
             if (trustedUserStore != null) {
                 trustedUserStore.removeByMac(mac);
             }
+            VehicleEventRepository.getInstance().emitEvent(vehicle.getMacAddress(), VehicleEventType.VEHICLE_DELETED);
 
             // 4. Refresh UI on main thread
             refreshUiAfterVehicleDeleted(vehicle);

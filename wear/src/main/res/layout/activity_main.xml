@@ -1,49 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:orientation="vertical"
+<!-- activity_main.xml -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:gravity="center"
-    android:padding="16dp"
     android:background="#000000">
 
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Wireless Start"
-        android:textColor="#888888"
-        android:textSize="12sp"
-        android:textStyle="bold"
-        android:layout_marginBottom="12dp" />
-
-    <Button
-        android:id="@+id/btn_wear_start"
+    <androidx.viewpager2.widget.ViewPager2
+        android:id="@+id/pager_vehicles"
         android:layout_width="match_parent"
-        android:layout_height="50dp"
-        android:text="START"
-        android:textSize="15sp"
-        android:textStyle="bold"
-        android:textColor="#FFFFFF"
-        android:backgroundTint="#4CAF50"
-        android:layout_marginBottom="8dp" />
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:background="#000000" />
 
-    <Button
-        android:id="@+id/btn_wear_stop"
-        android:layout_width="match_parent"
-        android:layout_height="50dp"
-        android:text="STOP"
-        android:textSize="15sp"
-        android:textStyle="bold"
-        android:textColor="#FFFFFF"
-        android:backgroundTint="#E53935" />
+    <!-- Left and right multi-vehicle navigation indicators -->
+    <ImageView
+        android:id="@+id/tv_vehicle_nav_left"
+        android:layout_width="32dp"
+        android:layout_height="52dp"
+        android:layout_gravity="start|center_vertical"
+        android:padding="2dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_chevron_left"
+        android:contentDescription="Previous vehicle"
+        android:visibility="gone" />
 
-    <!-- Inside your wear app activity_main.xml -->
-    <Button
-        android:id="@+id/btn_open_scheduler"
-        android:layout_width="80dp"
-        android:layout_height="28dp"
-        android:text="Engine Schedule"
-        android:textSize="11sp"
-        android:layout_marginTop="6dp"/>
+    <ImageView
+        android:id="@+id/tv_vehicle_nav_right"
+        android:layout_width="32dp"
+        android:layout_height="52dp"
+        android:layout_gravity="end|center_vertical"
+        android:padding="2dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_chevron_right"
+        android:contentDescription="Next vehicle"
+        android:visibility="gone" />
 
-</LinearLayout>
+</FrameLayout>

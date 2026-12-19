@@ -16,17 +16,40 @@ import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 
 import in.kvapps.wirelessstart.shared.constant.Constants;
+import in.kvapps.wirelessstart.shared.constant.VehicleSettingConstants;
 import in.kvapps.wirelessstart.shared.model.CommandLogUpsertEventPayload;
 
 public class WearSyncUtils {
     private static final String TAG = "WearSyncUtils";
     private static final Gson GSON = new Gson();
 
-    public static void syncConnComplicationState(Context context, boolean isConnected, String statusText) {
-        PutDataMapRequest dataMap = PutDataMapRequest.create(Constants.TARGET_DEVICE_CONNECTION_STATUS);
+    @NonNull
+    public static String buildVehicleConnectionPath(@NonNull String vehicleMac) {
+        String safeKey = vehicleMac.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (safeKey.isEmpty()) {
+            safeKey = "unknown";
+        }
+        return Constants.TARGET_DEVICE_CONNECTION_STATUS + "/" + safeKey;
+    }
 
+    public static void syncVehicleConnectionState(Context context,
+                                                  @NonNull String vehicleMac,
+                                                  boolean isConnected,
+                                                  String statusText,
+                                                  @NonNull String vehicleName,
+                                                  boolean isActive) {
+        String resolvedVehicleName = !vehicleName.trim().isEmpty()
+                ? vehicleName.trim()
+                : VehicleSettingConstants.DEFAULT_VEHICLE_NAME;
+
+        String path = buildVehicleConnectionPath(vehicleMac);
+        PutDataMapRequest dataMap = PutDataMapRequest.create(path);
+
+        dataMap.getDataMap().putString("vehicle_mac", vehicleMac);
         dataMap.getDataMap().putBoolean("is_connected", isConnected);
         dataMap.getDataMap().putString("status_text", statusText);
+        dataMap.getDataMap().putString("vehicle_name", resolvedVehicleName);
+        dataMap.getDataMap().putBoolean("is_active", isActive);
         dataMap.getDataMap().putLong("timestamp", System.currentTimeMillis());
 
         PutDataRequest request = dataMap.asPutDataRequest();
@@ -48,7 +71,7 @@ public class WearSyncUtils {
         Wearable.getDataClient(context).putDataItem(request);
     }
 
-    public record ParsedActionPayload(@Nullable String vehicleId, long actionStartTime) {
+    public record ParsedActionPayload(@Nullable String vehicleMac, long actionStartTime) {
     }
 
     @NonNull

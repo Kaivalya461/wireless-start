@@ -43,7 +43,7 @@ public class NearbyVehicleActivity extends Activity {
     @NonNull
     private String commandLabel = "";
     @Nullable
-    private String currentVehicleId = null;
+    private String currentVehicleMac = null;
 
     private final NearbyVehicleEventBus.NearbyVehicleCallbackListener nearbyListener =
             new NearbyVehicleEventBus.NearbyVehicleCallbackListener() {
@@ -132,8 +132,8 @@ public class NearbyVehicleActivity extends Activity {
     // --- Intent & State Setup ---
 
     private void applyIntent(@Nullable Intent intent) {
-        currentVehicleId = extractTrimmedOrNull(intent, PhoneMessageListenerService.EXTRA_VEHICLE_ID);
         vehicleName = extractTrimmedOrEmpty(intent, PhoneMessageListenerService.EXTRA_VEHICLE_NAME);
+        currentVehicleMac = extractTrimmedOrNull(intent, PhoneMessageListenerService.EXTRA_VEHICLE_MAC);
         commandLabel = "";
         boolean disconnectOnly = isDisconnectOnly(intent);
 
@@ -154,7 +154,7 @@ public class NearbyVehicleActivity extends Activity {
         setKeepScreenOn(true);
 
         if (isManualTrigger(intent)) {
-            ActionUtil.transmitActionToPhone(this, Constants.FLIP_FLOP_PATH, "", currentVehicleId);
+            ActionUtil.transmitActionToPhone(this, Constants.FLIP_FLOP_PATH, "", currentVehicleMac);
         }
 
         if (pulsingGlowView != null && pulsingGlowView.getGlowState() == PulsingGlowView.GlowState.SUCCESS_HOLD) {

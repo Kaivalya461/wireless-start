@@ -92,6 +92,17 @@ public class BackgroundVehicleEventManager implements VehicleEventRepository.Veh
                 }
                 break;
 
+            case VEHICLE_ENABLED:
+                if (bleManager != null) {
+                    bleManager.refreshVehiclesScan();
+                }
+                break;
+
+            case VEHICLE_DISABLED:
+            case VEHICLE_DELETED:
+                // Do Nothing
+                break;
+
             default:
                 break;
         }

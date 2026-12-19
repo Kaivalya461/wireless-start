@@ -210,7 +210,7 @@ public class AccountAccessViewModel extends AndroidViewModel {
     }
 
     public void checkCanAddVehicle(@NonNull CanAddVehicleCallback callback) {
-        vehicleRepository.getAllActiveTargetMacAddressesAsync(existingMacs -> {
+        vehicleRepository.getAllTargetMacAddressesAsync(existingMacs -> {
             List<String> macs = existingMacs != null ? existingMacs : Collections.emptyList();
             mainHandler.post(() -> {
                 if (macs.size() >= MAX_VEHICLES) {

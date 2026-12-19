@@ -45,6 +45,7 @@ import in.kvapps.wirelessstart.model.VehicleSettings;
 import in.kvapps.wirelessstart.repository.AccountAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
+import in.kvapps.wirelessstart.util.UiUtils;
 import in.kvapps.wirelessstart.util.VehicleCloudSync;
 
 @AndroidEntryPoint
@@ -180,7 +181,7 @@ public class EditConfigActivity extends AppCompatActivity {
 
             @Override
             public void onDelete(Vehicle vehicle) {
-                deleteVehicle(vehicle);
+                confirmDeleteVehicle(vehicle);
             }
         });
 
@@ -212,19 +213,42 @@ public class EditConfigActivity extends AppCompatActivity {
         });
     }
 
-    private void deleteVehicle(Vehicle vehicle) {
+    private void confirmDeleteVehicle(@NonNull Vehicle vehicle) {
+        if (isFinishing() || isDestroyed()) return;
+
+        String name = (vehicle.getName() != null && !vehicle.getName().isEmpty())
+                ? vehicle.getName()
+                : "this vehicle";
+        String mac = vehicle.getMacAddress();
+        boolean isConnected = mac != null && bleManager != null && bleManager.isConnected(mac);
+
+        String baseMessage = isConnected
+                ? ""
+                : "Note: Connect vehicle to clear ownership and cloud copy.";
+
+        UiUtils.showDeleteVehicleConfirmWithResetOption(
+                this,
+                "Delete " + name + "?",
+                baseMessage,
+                isConnected,
+                resetOwnership -> deleteVehicle(vehicle, resetOwnership)
+        );
+    }
+
+    private void deleteVehicle(@NonNull Vehicle vehicle, boolean resetOwnershipOnFirmware) {
         ioExecutor.execute(() -> {
             String mac = vehicle.getMacAddress();
-            Log.i(TAG, "deleteVehicle -> vehicleId: " + vehicle.getId() + ", mac: " + mac);
+            Log.i(TAG, "deleteVehicle -> id: " + vehicle.getId() + ", resetOwner: " + resetOwnershipOnFirmware);
 
-            // 1. Reset BLE slots if currently connected
             BleDeviceSession session = (bleManager != null) ? bleManager.getSession(mac) : null;
-            if (session != null && bleManager.isConnected(mac)) {
+            if (resetOwnershipOnFirmware && session != null && bleManager.isConnected(mac)) {
                 session.resetAllSlots();
             }
 
-            // 2. Sync cloud deletion (async callback, independent of local DB deletion)
-            if (vehicleCloudSync != null && vehicleAccessRepository != null && accountAccessRepository != null) {
+            if (resetOwnershipOnFirmware
+                    && vehicleCloudSync != null
+                    && vehicleAccessRepository != null
+                    && accountAccessRepository != null) {
                 AccountAccessEntity activeAccount = accountAccessRepository.getOwnerAccount();
                 if (activeAccount != null) {
                     String normalizedEmail = WirelessStartFirestoreHelper.normalizeEmail(activeAccount.getEmail());
@@ -262,20 +286,6 @@ public class EditConfigActivity extends AppCompatActivity {
 
             // 4. Refresh UI on main thread
             refreshUiAfterVehicleDeleted(vehicle);
-        });
-    }
-
-    private void onVehicleSelected(Vehicle vehicle) {
-        if (vehicle == null) return;
-        ioExecutor.execute(() -> {
-            List<Vehicle> updatedList = vehicleRepository.getAllVehiclesWithLiveState(TAG);
-            VehicleSettings settings = vehicleRepository.getSettingsForVehicle(vehicle.getId());
-            final List<Vehicle> finalList = updatedList != null ? updatedList : Collections.emptyList();
-
-            mainHandler.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                applyVehicleSelectionUi(vehicle, finalList, settings);
-            });
         });
     }
 
@@ -426,6 +436,7 @@ public class EditConfigActivity extends AppCompatActivity {
             } else {
                 selectedVehicleId = null;
                 vehicleConfigAdapter.updateData(finalList, null);
+                tvSelectedVehicleName.setText("No Vehicle Selected");
             }
 
             btnSaveSettings.setVisibility(View.VISIBLE);

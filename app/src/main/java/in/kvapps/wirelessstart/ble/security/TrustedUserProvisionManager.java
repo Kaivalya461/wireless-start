@@ -89,7 +89,7 @@ public class TrustedUserProvisionManager {
         bleCommandManager.sendSecurityCommand(
                 normMac,
                 BleCommand.ADD_TRUSTED_USER,
-                BleCommand.ADD_TRUSTED_USER.getDisplayText().getBytes(),
+                null,
                 (resultPayload) -> handleAddTrustedUserCommandResult(normMac, resultPayload)
         );
     }

@@ -8,6 +8,9 @@ import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 
 import javax.inject.Inject;
@@ -19,6 +22,7 @@ import in.kvapps.wirelessstart.ble.security.OwnerClaimManager;
 import in.kvapps.wirelessstart.ble.security.TrustedUserProvisionManager;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.dto.VehicleEventData;
+import in.kvapps.wirelessstart.enums.BleResponseCommand;
 import in.kvapps.wirelessstart.util.WearSyncUtils;
 
 @Singleton
@@ -57,84 +61,32 @@ public class DeviceProtocolHandler {
     // Process incoming raw BLE byte arrays mapped to the specific vehicle MAC address
     public void parseIncomingData(String macAddress, byte[] data) {
         if (data == null || data.length == 0) return;
-//        Log.d(TAG, "RX mac=" + macAddress + " len=" + data.length + " pendingClaim=" + (ownerClaimManager != null && ownerClaimManager.hasPendingClaim(macAddress)));
 
-        String payloadString = new String(data).trim();
+        String payloadString = new String(data, StandardCharsets.UTF_8).trim();
+        BleResponseCommand responseCommand = BleResponseCommand.fromPayload(payloadString);
 
-        // 1. Handle Vehicle Configuration Response (CONF:Name,StartEn,StopEn,BattEn,PowerSwitchEn,SupportsAck)
-        // Vehicle Config moved to OwnerClaimManager and only happens during initial setup.
+        switch (responseCommand) {
+//            case CONF:
+                // 1. Handle Vehicle Configuration Response (CONF:Name,StartEn,StopEn,BattEn,PowerSwitchEn,SupportsAck)
+                // Vehicle Config moved to OwnerClaimManager and only happens during initial setup.
+//                handleConfigResponse(macAddress, responseCommand.extractValue(payloadString));
+//                return;
 
-        // 2. Handle Explicit Power Status Response (PWR_STATUS:ON or PWR_STATUS:OFF)
-        if (payloadString.startsWith("PWR_STATUS:")) {
-            try {
-                boolean isPoweredOn = payloadString.substring(11).trim().equalsIgnoreCase("ON");
-                var powerRelayStateData = new VehicleEventData(macAddress, true, -999, POWER_RELAY_STATE_EVENT, isPoweredOn);
-                VehicleEventRepository.getInstance().emitEvent(macAddress, POWER_RELAY_STATE_EVENT, powerRelayStateData);
-                if (listener != null) {
-                    listener.onPowerStateReceived(macAddress, isPoweredOn);
-//                    listener.onProtocolLog("[nRF52 RX][" + macAddress + "] Power State Synced -> " + (isPoweredOn ? "ON" : "OFF"));
-                }
-            } catch (Exception e) {
-                if (listener != null) {
-                    listener.onProtocolLog("Failed to parse power role payload from " + macAddress);
-                }
-            }
-            return;
-        }
-
-        // 3. Handle Text / Command Protocol Responses (e.g. Schedule sync from ESP32/nRF52)
-        if (payloadString.startsWith("SCHED_IS:")) {
-            // Only process schedule updates if the toggle is enabled in preferences
-            if (!preferenceManager.isEngineScheduleEnabled()) {
+            case PWR_STATUS:
+                handlePowerStatusResponse(macAddress, responseCommand.extractValue(payloadString));
                 return;
-            }
 
-            try {
-                long serverEpoch = Long.parseLong(payloadString.substring(9).trim());
-                if (listener == null) {
-                    Log.e(TAG, "ERROR -> DeviceProtocolHandler.listener is null");
-                    return;
-                }
+            case SCHEDULE:
+                handleScheduleResponse(macAddress, responseCommand.extractValue(payloadString));
+                return;
 
-                // Save locally and push down to watch via Data Layer
-                preferenceManager.saveEngineScheduledRunTime(serverEpoch);
-                WearSyncUtils.syncScheduleToWear(context, serverEpoch);
+            case SLOT:
+                handleSlotResponse(macAddress, responseCommand.extractValue(payloadString));
+                return;
 
-                // Handle cancellation / empty schedule explicitly
-                if (serverEpoch == 0) {
-//                    listener.onProtocolLog("[nRF52 RX][" + macAddress + "] Engine-Run Schedule Cancelled");
-                    return;
-                }
-
-                // Convert epoch (seconds) to a readable formatted date/time string
-                String formattedDate = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
-                        .withZone(java.time.ZoneId.systemDefault())
-                        .format(java.time.Instant.ofEpochMilli(serverEpoch * 1000));
-
-//                listener.onProtocolLog("[nRF52 RX][" + macAddress + "] Engine-Run Schedule Completed -> " + formattedDate);
-
-            } catch (NumberFormatException e) {
-                if (listener != null) listener.onProtocolLog("Failed to parse schedule epoch from nRF52 [" + macAddress + "].");
-            }
-            return;
-        }
-
-        if (payloadString.startsWith("SLOT:")) {
-            try {
-                String[] parts = payloadString.substring(5).trim().split(",");
-                if (parts.length >= 2) {
-                    int slotId = Integer.parseInt(parts[0].trim());
-                    int role = Integer.parseInt(parts[1].trim());
-                    if (listener != null) {
-                        listener.onSlotReceived(macAddress, slotId, role);
-                    }
-                }
-            } catch (NumberFormatException e) {
-                if (listener != null) {
-                    listener.onProtocolLog("Failed to parse slot payload from " + macAddress);
-                }
-            }
-            return;
+            case NONE:
+            default:
+                break;
         }
 
         if (ownerClaimManager != null && ownerClaimManager.hasPendingClaim(macAddress)) {
@@ -145,7 +97,7 @@ public class DeviceProtocolHandler {
             trustedUserProvisionManager.handleNotification(macAddress, data);
         }
 
-        // 3. Handle Binary Telemetry Payload (Voltage: High Byte + Low Byte)
+        // Handle Binary Telemetry Payload (Voltage: High Byte + Low Byte in mV)
         if (data.length >= 2) {
             int highByte = data[0] & 0xFF;
             int lowByte = data[1] & 0xFF;
@@ -155,6 +107,80 @@ public class DeviceProtocolHandler {
             if (listener != null) {
                 listener.onVoltageReady(macAddress, finalVoltage);
             }
+        }
+    }
+
+    private void handlePowerStatusResponse(String macAddress, @Nullable String stateValue) {
+        if (stateValue == null) {
+            notifyProtocolLog("Failed to parse power role payload from " + macAddress);
+            return;
+        }
+        try {
+            boolean isPoweredOn = stateValue.equalsIgnoreCase("ON");
+            var powerRelayStateData = new VehicleEventData(macAddress, true, -999, POWER_RELAY_STATE_EVENT, isPoweredOn);
+            VehicleEventRepository.getInstance().emitEvent(macAddress, POWER_RELAY_STATE_EVENT, powerRelayStateData);
+            if (listener != null) {
+                listener.onPowerStateReceived(macAddress, isPoweredOn);
+            }
+        } catch (Exception e) {
+            notifyProtocolLog("Failed to parse power role payload from " + macAddress);
+        }
+    }
+
+    private void handleScheduleResponse(String macAddress, @Nullable String epochStr) {
+        if (!preferenceManager.isEngineScheduleEnabled()) {
+            return;
+        }
+        if (epochStr == null) {
+            notifyProtocolLog("Failed to parse schedule epoch from nRF52 [" + macAddress + "].");
+            return;
+        }
+
+        try {
+            long serverEpoch = Long.parseLong(epochStr);
+            if (listener == null) {
+                Log.e(TAG, "ERROR -> DeviceProtocolHandler.listener is null");
+                return;
+            }
+
+            preferenceManager.saveEngineScheduledRunTime(serverEpoch);
+            WearSyncUtils.syncScheduleToWear(context, serverEpoch);
+
+            if (serverEpoch == 0) {
+                return;
+            }
+
+            String formattedDate = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+                    .withZone(ZoneId.systemDefault())
+                    .format(Instant.ofEpochMilli(serverEpoch * 1000));
+            Log.d(TAG, "[" + macAddress + "] Engine-Run Schedule -> " + formattedDate);
+        } catch (NumberFormatException e) {
+            notifyProtocolLog("Failed to parse schedule epoch from nRF52 [" + macAddress + "].");
+        }
+    }
+
+    private void handleSlotResponse(String macAddress, @Nullable String slotBody) {
+        if (slotBody == null) {
+            notifyProtocolLog("Failed to parse slot payload from " + macAddress);
+            return;
+        }
+        try {
+            String[] parts = slotBody.split(",");
+            if (parts.length >= 2) {
+                int slotId = Integer.parseInt(parts[0].trim());
+                int role = Integer.parseInt(parts[1].trim());
+                if (listener != null) {
+                    listener.onSlotReceived(macAddress, slotId, role);
+                }
+            }
+        } catch (NumberFormatException e) {
+            notifyProtocolLog("Failed to parse slot payload from " + macAddress);
+        }
+    }
+
+    private void notifyProtocolLog(@NonNull String message) {
+        if (listener != null) {
+            listener.onProtocolLog(message);
         }
     }
 }

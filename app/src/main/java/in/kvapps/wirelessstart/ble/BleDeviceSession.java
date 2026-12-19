@@ -294,6 +294,14 @@ public class BleDeviceSession {
         );
     }
 
+    public void resetAllSlots() {
+        sendCommandWithStatus(
+                BleCommand.RESET_ALL_SLOTS.getCommandId(),
+                null,
+                createAckCallback("GET_POWER_STATE", null, null)
+        );
+    }
+
     /**
      * Send security commands (e.g., ADD_TRUSTED_USER, REVOKE_SLOT, GET_ALL_SLOTS)
      * with optional payload and detailed ACK role codes.

@@ -71,6 +71,9 @@ import in.kvapps.wirelessstart.view.AccountAccessViewModel;
 public class AccountAccessActivity extends AppCompatActivity {
 
     public static final String EXTRA_NEW_VEHICLE_ID = "EXTRA_NEW_VEHICLE_ID";
+    public static final String EXTRA_VEHICLE_ID = "EXTRA_VEHICLE_ID";
+    public static final String EXTRA_VEHICLE_NAME = "EXTRA_VEHICLE_NAME";
+    public static final String EXTRA_DEVICE_ADDRESS = "EXTRA_DEVICE_ADDRESS";
 
     @Inject BleManager bleManager;
     @Inject AccountAccessRepository accountAccessRepository;
@@ -177,6 +180,7 @@ public class AccountAccessActivity extends AppCompatActivity {
         adapter = new AccountAccessAdapter(
                 this::handleAddNewVehicleScan,
                 this::openVehicleSlotAccess,
+                this::openCommandTesting,
                 handleInviteAction(),
                 this::handleVehicleActiveToggle
         );
@@ -539,6 +543,8 @@ public class AccountAccessActivity extends AppCompatActivity {
     private void openVehicleSlotAccess(@NonNull VehicleAccessListItemProjection item) {
         if (!isActivityAlive()) return;
 
+        // Controls if vehicleCard can be clicked to enter SlotAccess.
+        // Currently only OWNER can enter inside for their vehicles.
         if (item.role() != AuthRole.OWNER) {
             return;
         }
@@ -551,6 +557,37 @@ public class AccountAccessActivity extends AppCompatActivity {
                 : item.vehicleId();
         intent.putExtra(VehicleSlotAccessActivity.EXTRA_VEHICLE_SUBTITLE, subtitle);
 
+        startActivity(intent);
+    }
+
+    private void openCommandTesting(@NonNull VehicleAccessListItemProjection item) {
+        if (!isActivityAlive()) return;
+
+        String vehicleId = item.vehicleId();
+        String vehicleName = item.vehicleName();
+
+        if (vehicleId == null || vehicleRepository == null) {
+            launchCommandTestingActivity(vehicleId, vehicleName, null);
+            return;
+        }
+
+        bgExecutor.execute(() -> {
+            Vehicle dbVehicle = vehicleRepository.getVehicleById(vehicleId);
+            String macAddress = dbVehicle != null ? dbVehicle.getMacAddress() : null;
+            mainHandler.post(() -> {
+                if (!isActivityAlive()) return;
+                launchCommandTestingActivity(vehicleId, vehicleName, macAddress);
+            });
+        });
+    }
+
+    private void launchCommandTestingActivity(@Nullable String vehicleId,
+                                              @Nullable String vehicleName,
+                                              @Nullable String deviceAddress) {
+        Intent intent = new Intent(this, CommandTestingActivity.class);
+        intent.putExtra(EXTRA_VEHICLE_ID, vehicleId);
+        intent.putExtra(EXTRA_VEHICLE_NAME, vehicleName);
+        intent.putExtra(EXTRA_DEVICE_ADDRESS, deviceAddress);
         startActivity(intent);
     }
 

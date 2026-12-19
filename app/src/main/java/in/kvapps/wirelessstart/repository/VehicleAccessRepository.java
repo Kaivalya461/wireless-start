@@ -31,6 +31,10 @@ public class VehicleAccessRepository {
     private final ExecutorService executorService;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
+    public interface EntityCallback {
+        void onResult(@Nullable VehicleAccessEntity entity);
+    }
+
     @Inject
     public VehicleAccessRepository(@ApplicationContext @NonNull Context context) {
         Context appContext = context.getApplicationContext();
@@ -72,6 +76,24 @@ public class VehicleAccessRepository {
     public void deleteAccessForVehicle(@NonNull String userEmail, @NonNull String vehicleId) {
         executorService.execute(() ->
                 vehicleAccessDao.deleteAccessForVehicle(normalizeEmail(userEmail), vehicleId.trim()));
+    }
+
+    public void findByVehicleIdAndUserEmail(@NonNull String vehicleId,
+                                            @NonNull String userEmail,
+                                            @NonNull EntityCallback callback) {
+        String cleanVehicleId = vehicleId.trim();
+        String normalizedEmail = normalizeEmail(userEmail);
+        executorService.execute(() -> {
+            VehicleAccessEntity result = null;
+            try {
+                result = vehicleAccessDao.findByVehicleIdAndUserEmail(cleanVehicleId, normalizedEmail);
+            } catch (Exception e) {
+                android.util.Log.e(TAG, "findByVehicleIdAndUserEmail FAILED for email="
+                        + normalizedEmail + ", vehicleId=" + cleanVehicleId, e);
+            }
+            VehicleAccessEntity finalResult = result;
+            mainHandler.post(() -> callback.onResult(finalResult));
+        });
     }
 
     private String normalizeEmail(@NonNull String email) {

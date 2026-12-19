@@ -6,9 +6,12 @@ import androidx.annotation.Nullable;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
+import in.kvapps.wirelessstart.enums.BleResponseCommand;
+
 public class ProvisionedSlotResult {
-    public static final String PREFIX_SLOT_PROVISIONED = "SLOT_PROVISIONED:";
-    public static final String ERR_ALREADY_CLAIMED     = "ERR:ALREADY_CLAIMED";
+    public static final String PREFIX_SLOT_PROVISIONED = BleResponseCommand.SLOT_PROVISIONED.getPrefix();
+    public static final String ERR_ALREADY_CLAIMED     = BleResponseCommand.ERR_ALREADY_CLAIMED.getPrefix();
+    public static final String ERR_SLOT_ALLOC     = BleResponseCommand.ERR_SLOT_ALLOC.getPrefix();
     public static final int SECRET_LEN                 = 32;
 
     private final int slotId;

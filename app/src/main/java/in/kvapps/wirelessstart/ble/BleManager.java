@@ -21,8 +21,10 @@ import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,13 +55,17 @@ public class BleManager {
     private static final String TAG = "BleManager";
 
     public static final UUID SERVICE_UUID = UUID.fromString("4fafc201-1fb5-459e-8fcc-c5c9c331914b");
-    private static final UUID CHARACTERISTIC_UUID = UUID.fromString("beb5483e-36e1-4688-b7f5-ea07361b26a8");
+    public static final UUID CHARACTERISTIC_UUID = UUID.fromString("beb5483e-36e1-4688-b7f5-ea07361b26a8");
+    public static final UUID SLOT_MANAGEMENT_CHARACTERISTIC_UUID = UUID.fromString("beb5483e-36e1-4688-b7f5-ea07361b26a9");
+    public static final UUID ACK_CHARACTERISTIC_UUID = UUID.fromString("beb5483e-36e1-4688-b7f5-ea07361b26aa");
+    public static final UUID HMAC_AUTH_CHARACTERISTIC_UUID = UUID.fromString("beb5483e-36e1-4688-b7f5-ea07361b26ab");
 
     // Standard BLE Client Characteristic Configuration Descriptor (CCCD) UUID
     private static final UUID CLIENT_CHARACTERISTIC_CONFIG_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
     private final Context context;
     private BleListener listener;
+    private final Set<BleListener> listeners = ConcurrentHashMap.newKeySet();
     private final BluetoothAdapter bluetoothAdapter;
     private final PreferenceManager preferenceManager;
     private final VehicleRepository vehicleRepository;
@@ -76,6 +82,8 @@ public class BleManager {
 
     // Track known active target MAC addresses
     private final Set<String> activeMacs = ConcurrentHashMap.newKeySet();
+    private final Map<String, Deque<BluetoothGattCharacteristic>> pendingNotifyQueues = new ConcurrentHashMap<>();
+
 
     private boolean isReceiverRegistered = false;
 
@@ -122,6 +130,13 @@ public class BleManager {
     public void setListener(BleListener listener) {
         this.listener = listener;
     }
+    public void addListener(@NonNull BleListener bleListener) {
+        listeners.add(bleListener);
+    }
+
+    public void removeListener(@NonNull BleListener bleListener) {
+        listeners.remove(bleListener);
+    }
 
     public boolean isBluetoothEnabled() {
         return bluetoothAdapter != null && bluetoothAdapter.isEnabled();
@@ -139,6 +154,7 @@ public class BleManager {
     public void disconnect(String macAddress) {
         vehicleDistanceManager.removeVehicle(macAddress);
         connectingMacs.remove(macAddress);
+        pendingNotifyQueues.remove(macAddress);
 
         BleDeviceSession session = activeSessions.remove(macAddress);
         if (session != null && session.getGatt() != null) {
@@ -275,6 +291,10 @@ public class BleManager {
     // =========================================================================
     // Connection & GATT Setup
     // =========================================================================
+    public void onboardConnect(String macAddress) {
+        activeMacs.add(macAddress);
+        connect(macAddress, false);
+    }
 
     public void connect(String macAddress, boolean autoConnect) {
         if (!isBluetoothEnabled()) {
@@ -376,25 +396,28 @@ public class BleManager {
             BluetoothGattService service = gatt.getService(SERVICE_UUID);
             if (service == null) return;
 
-            BluetoothGattCharacteristic characteristic = service.getCharacteristic(CHARACTERISTIC_UUID);
-            if (characteristic == null) return;
-
             String macAddress = gatt.getDevice().getAddress();
-            enableNotifications(gatt, characteristic);
+            List<BluetoothGattCharacteristic> toNotify = new ArrayList<>();
+
+            BluetoothGattCharacteristic mainChar = service.getCharacteristic(CHARACTERISTIC_UUID);
+            if (mainChar == null) return;
+            toNotify.add(mainChar);
+            populateOtherChars(toNotify, service);
 
             bleExecutor.execute(() -> {
-//                boolean supportsAck = vehicleRepository.doesVehicleSupportAck(macAddress);
-                BleDeviceSession session = new BleDeviceSession(context, gatt, characteristic, true);
+                BleDeviceSession session = new BleDeviceSession(context, gatt, mainChar, true);
+                // Optional: attach slotChar to BleDeviceSession so slot writes/reads use the same session
                 activeSessions.put(macAddress, session);
                 session.startRssiPolling();
 
-                evaluateScanState(preferenceManager.isAutoConnectEnabled());
-
-                mainHandler.postDelayed(
-                        () -> updateConnStateAndEvent(
-                                macAddress, ConnectionState.CONNECTED_NO_AUTH, ConnectionState.CONNECTED_NO_AUTH.getDisplayName()),
-                        50L
-                );
+                mainHandler.post(() -> {
+                    queueNotificationSetup(gatt, macAddress, toNotify);
+                    updateConnStateAndEvent(
+                            macAddress,
+                            ConnectionState.CONNECTED_NO_AUTH,
+                            ConnectionState.CONNECTED_NO_AUTH.getDisplayName()
+                    );
+                });
             });
         }
 
@@ -404,10 +427,18 @@ public class BleManager {
 
             String macAddress = gatt.getDevice().getAddress();
             if (status != BluetoothGatt.GATT_SUCCESS) {
+                pendingNotifyQueues.remove(macAddress);
+                logMessage("CCCD descriptor write failed with status: " + status);
                 return;
             }
 
-            authCoordinator.onNotificationsReady(macAddress);
+            Deque<BluetoothGattCharacteristic> queue = pendingNotifyQueues.get(macAddress);
+            if (queue != null && !queue.isEmpty()) {
+                queue.poll();
+                drainNextNotification(gatt, macAddress);
+            } else {
+                authCoordinator.onNotificationsReady(macAddress);
+            }
         }
 
         @Override
@@ -435,19 +466,41 @@ public class BleManager {
     private void handleCharacteristicNotification(@NonNull BluetoothGatt gatt,
                                                   @NonNull BluetoothGattCharacteristic characteristic,
                                                   @Nullable byte[] value) {
-        if (!CHARACTERISTIC_UUID.equals(characteristic.getUuid()) || value == null) return;
+        if (value == null) return;
+
+        UUID charUuid = characteristic.getUuid();
+        boolean isMainChar = CHARACTERISTIC_UUID.equals(charUuid);
+        boolean isSlotChar = SLOT_MANAGEMENT_CHARACTERISTIC_UUID.equals(charUuid);
+        boolean isAckChar  = ACK_CHARACTERISTIC_UUID.equals(charUuid);
+        boolean isAuthChar = HMAC_AUTH_CHARACTERISTIC_UUID.equals(charUuid);
+
+        if (!isMainChar && !isSlotChar && !isAckChar && !isAuthChar) {
+            return;
+        }
 
         String macAddress = gatt.getDevice().getAddress();
 
-        if (authCoordinator.handleIncomingNotification(macAddress, value)) return;
-
-        BleDeviceSession session = activeSessions.get(macAddress);
-        if (session != null) {
-            session.handleIncomingAck(value);
+        // Auth handshake packets ("AUTH_CHALLENGE:", "AUTH_OK", "AUTH_FAIL") arrive on hmacAuthChar
+        if (isAuthChar && authCoordinator.handleIncomingNotification(macAddress, value)) {
+            return;
         }
 
-        if (listener != null) {
-            listener.onDataReceived(macAddress, value);
+        // Route binary ACKs from the dedicated ACK characteristic
+        if (isAckChar) {
+            BleDeviceSession session = activeSessions.get(macAddress);
+            if (session != null) {
+                session.handleIncomingAck(value);
+            }
+            return;
+        }
+
+        // Main characteristic (and slot notifications) go to registered listeners
+        BleListener singleListener = this.listener;
+        if (singleListener != null) {
+            singleListener.onDataReceived(macAddress, value);
+        }
+        for (BleListener registered : listeners) {
+            registered.onDataReceived(macAddress, value);
         }
     }
 
@@ -512,5 +565,59 @@ public class BleManager {
     private void syncActiveMacs(Collection<String> targetMacs) {
         activeMacs.clear();
         activeMacs.addAll(targetMacs);
+    }
+
+    private void queueNotificationSetup(@NonNull BluetoothGatt gatt,
+                                        @NonNull String macAddress,
+                                        @NonNull List<BluetoothGattCharacteristic> characteristics) {
+        Deque<BluetoothGattCharacteristic> queue = new ArrayDeque<>(characteristics);
+        pendingNotifyQueues.put(macAddress, queue);
+        drainNextNotification(gatt, macAddress);
+    }
+
+    private void drainNextNotification(@NonNull BluetoothGatt gatt, @NonNull String macAddress) {
+        Deque<BluetoothGattCharacteristic> queue = pendingNotifyQueues.get(macAddress);
+        if (queue == null || queue.isEmpty()) {
+            pendingNotifyQueues.remove(macAddress);
+            authCoordinator.onNotificationsReady(macAddress);
+            return;
+        }
+
+        BluetoothGattCharacteristic nextChar = queue.peek();
+        if (nextChar == null) {
+            queue.poll();
+            drainNextNotification(gatt, macAddress);
+            return;
+        }
+
+        try {
+            gatt.setCharacteristicNotification(nextChar, true);
+            BluetoothGattDescriptor descriptor = nextChar.getDescriptor(CLIENT_CHARACTERISTIC_CONFIG_UUID);
+            if (descriptor == null) {
+                queue.poll();
+                drainNextNotification(gatt, macAddress);
+                return;
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+            } else {
+                descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                gatt.writeDescriptor(descriptor);
+            }
+        } catch (SecurityException e) {
+            pendingNotifyQueues.remove(macAddress);
+            logMessage("Security Error: Blocked from enabling notifications.");
+        }
+    }
+
+    private void populateOtherChars(List<BluetoothGattCharacteristic> toNotify, @NonNull BluetoothGattService service) {
+        BluetoothGattCharacteristic slotChar = service.getCharacteristic(SLOT_MANAGEMENT_CHARACTERISTIC_UUID);
+        BluetoothGattCharacteristic ackChar = service.getCharacteristic(ACK_CHARACTERISTIC_UUID);
+        BluetoothGattCharacteristic hmacAuthChar = service.getCharacteristic(HMAC_AUTH_CHARACTERISTIC_UUID);
+
+        if (slotChar != null) toNotify.add(slotChar);
+        if (ackChar != null) toNotify.add(ackChar);
+        if (hmacAuthChar != null) toNotify.add(hmacAuthChar);
     }
 }

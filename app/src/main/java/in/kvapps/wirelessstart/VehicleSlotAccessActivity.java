@@ -100,10 +100,11 @@ public class VehicleSlotAccessActivity extends AppCompatActivity {
             }
             bleCommandManager.sendSecurityCommand(vehicleMac, BleCommand.GET_ALL_SLOTS, null,
                     result -> {
-                String msg = AckStatus.SUCCESS == result.getAckStatus()
+                var ackStatus = result.getAckStatus();
+                String msg = AckStatus.SUCCESS == ackStatus
                         ? "Synced slots from the firmware"
-                        : "Could not sync slots over BLE";
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+                        : "Could not sync slots\n" + ackStatus.getReason();
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
             });
         });
     }
@@ -169,8 +170,9 @@ public class VehicleSlotAccessActivity extends AppCompatActivity {
                 BleCommand.REVOKE_SLOT,
                 new byte[]{ (byte) item.slotId },
                 result -> {
-                    if (AckStatus.SUCCESS != result.getAckStatus()) {
-                        showToast("Failed to revoke Slot #" + item.slotId);
+                    var ackStatus = result.getAckStatus();
+                    if (AckStatus.SUCCESS != ackStatus) {
+                        showToast("Failed to revoke Slot#" + item.slotId + "\n" + ackStatus.getReason());
                         return;
                     }
                     handleRevokeSuccess(vehicleMac, item);
@@ -229,7 +231,7 @@ public class VehicleSlotAccessActivity extends AppCompatActivity {
         }
         runOnUiThread(() -> {
             if (!isActivityDestroyed()) {
-                Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show();
             }
         });
     }

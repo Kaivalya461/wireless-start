@@ -198,12 +198,12 @@ public class BleCommandManager implements VehicleEventRepository.VehicleEventLis
         AppLogger.logToDatabaseAndLogcat(context, TAG,
                 "[SECURITY_CMD] " + command.name() + " (0x"
                         + Integer.toHexString(command.getCommandId() & 0xFF)
-                        + ") -> " + result);
+                        + ") -> " + ackStatus.getReason());
 
         commandLogsRepository.insertCommandLogAsync(
                 macAddress,
                 command.name(),
-                result,
+                ackStatus.getDisplayName(),
                 timestamp,
                 timeTaken,
                 commandLogId -> {

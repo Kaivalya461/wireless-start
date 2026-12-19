@@ -105,7 +105,7 @@ public class OwnerClaimManager implements VehicleEventRepository.VehicleEventLis
         pendingClaims.put(normMac, pending);
         mainHandler.postDelayed(timeoutRunnable, CLAIM_TIMEOUT_MS);
 
-        bleManager.connect(normMac, false);
+        bleManager.onboardConnect(normMac);
     }
 
     public void confirmClaimAndFetchConfig(@NonNull String rawMac) {
@@ -227,7 +227,7 @@ public class OwnerClaimManager implements VehicleEventRepository.VehicleEventLis
             return true;
         }
 
-        if ("ERR:SLOT_ALLOC".equals(text)) {
+        if (ProvisionedSlotResult.ERR_SLOT_ALLOC.equals(text)) {
             failClaim(normMac, "Firmware failed to allocate owner slot");
             return true;
         }

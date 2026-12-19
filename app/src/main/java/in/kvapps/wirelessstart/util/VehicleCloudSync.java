@@ -254,6 +254,78 @@ public class VehicleCloudSync {
                 .addOnFailureListener(e -> notifyError(callback, e, "Failed to decline and delete invite"));
     }
 
+    // Owner can delete the vehicle entirely
+    private void deleteVehicle(@NonNull String rawVehicleMac,
+                               @Nullable ActionCallback callback) {
+        String uid = requireAuthenticatedUid(callback);
+        if (uid == null) return;
+
+        String mac = normalizeMac(rawVehicleMac);
+        firestore.collection(COLLECTION_VEHICLES)
+                .document(mac)
+                .delete()
+                .addOnSuccessListener(unused -> {
+                    Log.i(TAG, "Deleted Firestore vehicle doc: " + mac);
+                    if (callback != null) callback.onSuccess();
+                })
+                .addOnFailureListener(e -> {
+                    Log.e(TAG, "Failed to delete Firestore vehicle doc: " + mac, e);
+                    notifyError(callback, e, "Failed to delete vehicle document in firestore");
+                });
+    }
+
+    // Trusted user deletes the vehicle from their app:
+        // 1. Delete wirelessStartVehicles/{mac}/slots/{uid}
+        // 2. Remove uid from wirelessStartVehicles/{mac}/memberUids
+    private void deleteVehicleSlot(@NonNull String rawVehicleMac,
+                                   @Nullable ActionCallback callback) {
+        String uid = requireAuthenticatedUid(callback);
+        if (uid == null) return;
+
+        String mac = normalizeMac(rawVehicleMac);
+        if (mac.isEmpty()) {
+            if (callback != null) callback.onError("Vehicle MAC address is missing.");
+            return;
+        }
+
+        DocumentReference vehicleRef = firestore.collection(COLLECTION_VEHICLES).document(mac);
+        DocumentReference slotRef = vehicleRef.collection(SUBCOLLECTION_SLOTS).document(uid);
+
+        slotRef.delete()
+                .addOnSuccessListener(unused -> {
+                    Log.i(TAG, "Deleted slot for uid=" + uid + " on vehicle=" + mac);
+                    vehicleRef.update("memberUids", FieldValue.arrayRemove(uid))
+                            .addOnSuccessListener(updated -> {
+                                Log.i(TAG, "Removed uid=" + uid + " from memberUids on vehicle=" + mac);
+                                if (callback != null) callback.onSuccess();
+                            })
+                            .addOnFailureListener(e -> {
+                                Log.e(TAG, "Failed to remove uid=" + uid + " from memberUids on vehicle=" + mac, e);
+                                notifyError(callback, e, "Failed to update vehicle members in firestore");
+                            });
+                })
+                .addOnFailureListener(e -> {
+                    Log.e(TAG, "Failed to delete slot for uid=" + uid + " on vehicle=" + mac, e);
+                    notifyError(callback, e, "Failed to delete vehicle slot in firestore");
+                });
+    }
+
+    public void processDeleteVehicle(@NonNull String vehicleMac,
+                                     @NonNull AuthRole authRole,
+                                     @Nullable ActionCallback callback) {
+        String uid = requireAuthenticatedUid(callback);
+        if (uid == null) return;
+
+        switch (authRole) {
+            case OWNER -> deleteVehicle(vehicleMac, callback);
+            case TRUSTED -> deleteVehicleSlot(vehicleMac, callback);
+            case UNKNOWN -> {
+                Log.e(TAG, "processDeleteVehicle -> Unknown Auth Role received for vehicleMac: " + vehicleMac);
+                if (callback != null) callback.onError("Unknown Auth Role for vehicle: " + vehicleMac);
+            }
+        }
+    }
+
     private void pushOwnerVehicleClaim(@NonNull DocumentReference vehicleRef,
                                        @NonNull Vehicle vehicle,
                                        @Nullable VehicleSettings settings,

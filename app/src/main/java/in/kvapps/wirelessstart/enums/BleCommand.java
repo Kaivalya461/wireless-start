@@ -1,38 +1,60 @@
 package in.kvapps.wirelessstart.enums;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 public enum BleCommand {
-    UNLOCK((byte) 0x01, "Unlock / Start"),
-    LOCK((byte) 0x02, "Lock / Stop"),
-    POWER_STATE((byte) 0x03, "Power State"),
-    TIME_SYNC((byte) 0x10, "Time Sync"),
-    FAILSAFE_STATE((byte) 0x11, "Failsafe State"),
-    SCHEDULED_RUN((byte) 0x12, "Scheduled Run"),
-    GET_SCHEDULE((byte) 0x13, "GET_ENG_SCH"),
-    GET_CONFIG((byte) 0x14, "Get Config"),
-    GENERIC_TEXT((byte) 0x15, "Generic Text"),
-    GET_PWR_STATE((byte) 0x16, "Get Power State"),
-    TELEMETRY_STATE((byte) 0x17, "Telemetry State"),
-    ADD_TRUSTED_USER((byte) 0x21, "Add Trusted User"),
-    REVOKE_SLOT((byte) 0x22, "Revoke Slot"),
-    GET_ALL_SLOTS((byte) 0x23, "Get All Slots");
+    UNLOCK((byte) 0x01, "Unlock / Start", true, BleResponseCommand.NONE),
+    LOCK((byte) 0x02, "Lock / Stop", true, BleResponseCommand.NONE),
+    POWER_STATE((byte) 0x03, "Command: Power State ON/OFF", true, BleResponseCommand.PWR_STATUS),
+    TIME_SYNC((byte) 0x10, "Time Sync", true, BleResponseCommand.NONE),
+    FAILSAFE_STATE((byte) 0x11, "Failsafe State", true, BleResponseCommand.NONE),
+    SCHEDULED_RUN((byte) 0x12, "Scheduled Run", true, BleResponseCommand.NONE),
+    GET_SCHEDULE((byte) 0x13, "GET_ENG_SCH", true, BleResponseCommand.SCHEDULE),
+    GET_CONFIG((byte) 0x14, "Get Config", true, BleResponseCommand.CONF),
+    GENERIC_TEXT((byte) 0x15, "Generic Text", false, BleResponseCommand.NONE),
+    GET_PWR_STATE((byte) 0x16, "Get Power State", true, BleResponseCommand.PWR_STATUS),
+    TELEMETRY_STATE((byte) 0x17, "Telemetry State", true, BleResponseCommand.NONE),
+    ADD_TRUSTED_USER((byte) 0x21, "Add Trusted User", true, BleResponseCommand.SLOT_PROVISIONED),
+    REVOKE_SLOT((byte) 0x22, "Revoke Slot", true, BleResponseCommand.NONE),
+    GET_ALL_SLOTS((byte) 0x23, "Get All Slots", true, BleResponseCommand.SLOT),
+    RESET_ALL_SLOTS((byte) 0x24, "Reset All Slots", true, BleResponseCommand.NONE);
 
     private final byte commandId;
     private final String displayText;
+    private final boolean expectsAck;
+    private final BleResponseCommand followUpResponse;
 
-    BleCommand(byte commandId, String displayText) {
+    BleCommand(byte commandId,
+               @NonNull String displayText,
+               boolean expectsAck,
+               @NonNull BleResponseCommand followUpResponse) {
         this.commandId = commandId;
         this.displayText = displayText;
+        this.expectsAck = expectsAck;
+        this.followUpResponse = followUpResponse;
     }
 
     public byte getCommandId() {
         return commandId;
     }
 
+    @NonNull
     public String getDisplayText() {
         return displayText;
     }
 
-    public static BleCommand resolve(String commandText) {
+    public boolean expectsAck() {
+        return expectsAck;
+    }
+
+    @NonNull
+    public BleResponseCommand getFollowUpResponse() {
+        return followUpResponse;
+    }
+
+    @NonNull
+    public static BleCommand resolve(@Nullable String commandText) {
         if (commandText == null || commandText.isEmpty()) {
             return GENERIC_TEXT;
         }

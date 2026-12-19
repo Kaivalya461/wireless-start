@@ -79,6 +79,10 @@
             android:name=".VehicleSlotAccessActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".CommandTestingActivity"
+            android:exported="false" />
+
         <!-- Background service to catch Watch commands even if phone screen is locked -->
         <service android:name=".WearMessageListenerService" android:exported="true">
             <intent-filter>

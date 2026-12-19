@@ -1,5 +1,7 @@
 package in.kvapps.wirelessstart.dao;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.lifecycle.LiveData;
 import androidx.room.Dao;
 import androidx.room.Insert;
@@ -61,4 +63,8 @@ public interface VehicleAccessDao {
 
     @Query("UPDATE vehicle_access SET role = :role, updatedAt = :updatedAt WHERE vehicleId = :vehicleId AND slotId = :slotId")
     int updateRoleBySlotId(String vehicleId, int slotId, String role, long updatedAt);
+
+    @Query("SELECT * FROM vehicle_access WHERE vehicleId = :vehicleId AND userEmail = :userEmail  LIMIT 1")
+    @Nullable
+    VehicleAccessEntity findByVehicleIdAndUserEmail(@NonNull String vehicleId, @NonNull String userEmail);
 }

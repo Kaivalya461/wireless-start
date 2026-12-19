@@ -223,7 +223,7 @@ public class VehicleOnboardingHelper {
                             @Override
                             public void onError(@NonNull String reason) {
                                 if (!isActivityAlive()) return;
-                                reportAddTrustedError(sheet, "Error: " + reason);
+                                reportAddTrustedError(sheet, reason);
                             }
                         }
                 );

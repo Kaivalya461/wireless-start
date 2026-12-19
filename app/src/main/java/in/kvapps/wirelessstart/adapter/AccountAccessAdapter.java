@@ -36,6 +36,10 @@ public class AccountAccessAdapter extends RecyclerView.Adapter<RecyclerView.View
         void onVehicleClick(@NonNull VehicleAccessListItemProjection item);
     }
 
+    public interface OnVehicleLongClickListener {
+        void onVehicleLongClick(@NonNull VehicleAccessListItemProjection item);
+    }
+
     public interface OnInviteActionListener {
         void onAcceptClick(@NonNull VehicleAccessListItemProjection item);
         void onDeclineClick(@NonNull VehicleAccessListItemProjection item);
@@ -48,15 +52,18 @@ public class AccountAccessAdapter extends RecyclerView.Adapter<RecyclerView.View
     private final List<VehicleAccessListItemProjection> vehicles = new ArrayList<>();
     @Nullable private final OnAddNewVehicleClickListener addListener;
     @Nullable private final OnVehicleClickListener vehicleClickListener;
+    @Nullable private final OnVehicleLongClickListener vehicleLongClickListener;
     @Nullable private final OnInviteActionListener inviteActionListener;
     @Nullable private final OnVehicleActiveToggleListener activeToggleListener;
 
     public AccountAccessAdapter(@Nullable OnAddNewVehicleClickListener addListener,
                                 @Nullable OnVehicleClickListener vehicleClickListener,
+                                @Nullable OnVehicleLongClickListener vehicleLongClickListener,
                                 @Nullable OnInviteActionListener inviteActionListener,
                                 @Nullable OnVehicleActiveToggleListener activeToggleListener) {
         this.addListener = addListener;
         this.vehicleClickListener = vehicleClickListener;
+        this.vehicleLongClickListener = vehicleLongClickListener;
         this.inviteActionListener = inviteActionListener;
         this.activeToggleListener = activeToggleListener;
     }
@@ -185,6 +192,16 @@ public class AccountAccessAdapter extends RecyclerView.Adapter<RecyclerView.View
                 if (canClickCard && vehicleClickListener != null) {
                     vehicleClickListener.onVehicleClick(item);
                 }
+            });
+
+            boolean canLongClickCard = isConfigComplete && !showInviteActions && vehicleLongClickListener != null;
+            itemView.setLongClickable(canLongClickCard);
+            itemView.setOnLongClickListener(v -> {
+                if (canLongClickCard) {
+                    vehicleLongClickListener.onVehicleLongClick(item);
+                    return true;
+                }
+                return false;
             });
 
             btnAcceptInvite.setOnClickListener(v -> {

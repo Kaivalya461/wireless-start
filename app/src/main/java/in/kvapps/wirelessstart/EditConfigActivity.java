@@ -4,11 +4,13 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -28,18 +30,22 @@ import javax.inject.Inject;
 
 import dagger.hilt.android.AndroidEntryPoint;
 import in.kvapps.wirelessstart.adapter.VehicleConfigAdapter;
+import in.kvapps.wirelessstart.ble.BleDeviceSession;
 import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.ble.ConnectionStateRepository;
 import in.kvapps.wirelessstart.ble.VehicleDistanceManager;
 import in.kvapps.wirelessstart.ble.security.TrustedUserStore;
 import in.kvapps.wirelessstart.data.PreferenceManager;
+import in.kvapps.wirelessstart.enums.AuthRole;
 import in.kvapps.wirelessstart.enums.VehicleControlType;
+import in.kvapps.wirelessstart.helper.WirelessStartFirestoreHelper;
 import in.kvapps.wirelessstart.model.AccountAccessEntity;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleSettings;
 import in.kvapps.wirelessstart.repository.AccountAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleAccessRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
+import in.kvapps.wirelessstart.util.VehicleCloudSync;
 
 @AndroidEntryPoint
 public class EditConfigActivity extends AppCompatActivity {
@@ -64,6 +70,7 @@ public class EditConfigActivity extends AppCompatActivity {
     @Inject AccountAccessRepository accountAccessRepository;
     @Inject VehicleAccessRepository vehicleAccessRepository;
     @Inject TrustedUserStore trustedUserStore;
+    @Inject VehicleCloudSync vehicleCloudSync;
     private VehicleConfigAdapter vehicleConfigAdapter;
 
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
@@ -207,46 +214,54 @@ public class EditConfigActivity extends AppCompatActivity {
 
     private void deleteVehicle(Vehicle vehicle) {
         ioExecutor.execute(() -> {
-            vehicleRepository.deleteVehicle(vehicle);
+            String mac = vehicle.getMacAddress();
+            Log.i(TAG, "deleteVehicle -> vehicleId: " + vehicle.getId() + ", mac: " + mac);
 
+            // 1. Reset BLE slots if currently connected
+            BleDeviceSession session = (bleManager != null) ? bleManager.getSession(mac) : null;
+            if (session != null && bleManager.isConnected(mac)) {
+                session.resetAllSlots();
+            }
+
+            // 2. Sync cloud deletion (async callback, independent of local DB deletion)
+            if (vehicleCloudSync != null && vehicleAccessRepository != null && accountAccessRepository != null) {
+                AccountAccessEntity activeAccount = accountAccessRepository.getOwnerAccount();
+                if (activeAccount != null) {
+                    String normalizedEmail = WirelessStartFirestoreHelper.normalizeEmail(activeAccount.getEmail());
+                    vehicleAccessRepository.findByVehicleIdAndUserEmail(vehicle.getId(), normalizedEmail, vehicleAccess -> {
+                        AuthRole role = (vehicleAccess != null)
+                                ? AuthRole.fromString(vehicleAccess.getRole())
+                                : AuthRole.UNKNOWN;
+
+                        vehicleCloudSync.processDeleteVehicle(mac, role, new VehicleCloudSync.ActionCallback() {
+                            @Override
+                            public void onSuccess() {
+                                Log.d(TAG, "Cloud vehicle deleted: " + mac);
+                            }
+
+                            @Override
+                            public void onError(@NonNull String message) {
+                                Log.e(TAG, "Cloud vehicle delete error: " + message);
+                            }
+                        });
+                    });
+                }
+            }
+
+            // 3. Delete local Room records & trusted store entries on ioExecutor
             if (vehicleAccessRepository != null && accountAccessRepository != null) {
                 AccountAccessEntity activeAccount = accountAccessRepository.getOwnerAccount();
                 if (activeAccount != null) {
                     vehicleAccessRepository.deleteAccessForVehicle(activeAccount.getEmail(), vehicle.getId());
-                    trustedUserStore.removeByMac(vehicle.getMacAddress());
                 }
             }
+            vehicleRepository.deleteVehicle(vehicle);
+            if (trustedUserStore != null) {
+                trustedUserStore.removeByMac(mac);
+            }
 
-            List<Vehicle> updatedList = vehicleRepository.getAllVehiclesWithLiveState(TAG);
-            Vehicle nextSelection = (updatedList != null && !updatedList.isEmpty()) ? updatedList.get(0) : null;
-            VehicleSettings nextSettings = (nextSelection != null)
-                    ? vehicleRepository.getSettingsForVehicle(nextSelection.getId())
-                    : null;
-
-            final List<Vehicle> finalList = updatedList != null ? updatedList : Collections.emptyList();
-
-            mainHandler.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
-
-                if (bleManager != null && bleManager.isConnected(vehicle.getMacAddress())) {
-                    bleManager.disconnect(vehicle.getMacAddress());
-                }
-                if (bleManager != null) {
-                    bleManager.refreshVehiclesScan();
-                }
-                ConnectionStateRepository.getInstance().removeState(vehicle.getMacAddress());
-
-                if (nextSelection != null) {
-                    applyVehicleSelectionUi(nextSelection, finalList, nextSettings);
-                } else {
-                    selectedVehicleId = null;
-                    vehicleConfigAdapter.updateData(finalList, null);
-                }
-
-                btnSaveSettings.setVisibility(View.VISIBLE);
-                Toast.makeText(this, "Vehicle deleted", Toast.LENGTH_SHORT).show();
-                setResult(RESULT_OK);
-            });
+            // 4. Refresh UI on main thread
+            refreshUiAfterVehicleDeleted(vehicle);
         });
     }
 
@@ -384,5 +399,38 @@ public class EditConfigActivity extends AppCompatActivity {
         boolean disconnectChanged = sliderDisconnectRssi.getValue() != initialDisconnectRssiValue;
 
         btnSaveSettings.setEnabled(startChanged || stopChanged || connectChanged || disconnectChanged);
+    }
+
+    private void refreshUiAfterVehicleDeleted(Vehicle deletedVehicle) {
+        List<Vehicle> updatedList = vehicleRepository.getAllVehiclesWithLiveState(TAG);
+        Vehicle nextSelection = (updatedList != null && !updatedList.isEmpty()) ? updatedList.get(0) : null;
+        VehicleSettings nextSettings = (nextSelection != null)
+                ? vehicleRepository.getSettingsForVehicle(nextSelection.getId())
+                : null;
+
+        final List<Vehicle> finalList = updatedList != null ? updatedList : Collections.emptyList();
+
+        mainHandler.post(() -> {
+            if (isFinishing() || isDestroyed()) return;
+
+            if (bleManager != null && bleManager.isConnected(deletedVehicle.getMacAddress())) {
+                bleManager.disconnect(deletedVehicle.getMacAddress());
+            }
+            if (bleManager != null) {
+                bleManager.refreshVehiclesScan();
+            }
+            ConnectionStateRepository.getInstance().removeState(deletedVehicle.getMacAddress());
+
+            if (nextSelection != null) {
+                applyVehicleSelectionUi(nextSelection, finalList, nextSettings);
+            } else {
+                selectedVehicleId = null;
+                vehicleConfigAdapter.updateData(finalList, null);
+            }
+
+            btnSaveSettings.setVisibility(View.VISIBLE);
+            Toast.makeText(this, "Vehicle deleted", Toast.LENGTH_SHORT).show();
+            setResult(RESULT_OK);
+        });
     }
 }

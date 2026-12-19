@@ -1,15 +1,28 @@
 package in.kvapps.wirelessstart.util;
 
 import android.content.Context;
+import android.util.Log;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.google.android.gms.wearable.PutDataMapRequest;
 import com.google.android.gms.wearable.PutDataRequest;
 import com.google.android.gms.wearable.Wearable;
+import com.google.gson.Gson;
+import com.google.gson.JsonSyntaxException;
 
-import in.kvapps.wirelessstart.shared.Constants;
+import java.nio.charset.StandardCharsets;
+import java.util.Optional;
+
+import in.kvapps.wirelessstart.shared.constant.Constants;
+import in.kvapps.wirelessstart.shared.model.CommandLogUpsertEventPayload;
 
 public class WearSyncUtils {
-    public static void syncBleStatusToWatch(Context context, boolean isConnected, String statusText) {
+    private static final String TAG = "WearSyncUtils";
+    private static final Gson GSON = new Gson();
+
+    public static void syncConnComplicationState(Context context, boolean isConnected, String statusText) {
         PutDataMapRequest dataMap = PutDataMapRequest.create(Constants.TARGET_DEVICE_CONNECTION_STATUS);
 
         dataMap.getDataMap().putBoolean("is_connected", isConnected);
@@ -33,5 +46,61 @@ public class WearSyncUtils {
         request.setUrgent();
 
         Wearable.getDataClient(context).putDataItem(request);
+    }
+
+    public record ParsedActionPayload(@Nullable String vehicleId, long actionStartTime) {
+    }
+
+    @NonNull
+    public static ParsedActionPayload parseActionPayload(@Nullable byte[] data) {
+        long fallbackStartTime = System.currentTimeMillis();
+        if (data == null || data.length == 0) {
+            return new ParsedActionPayload(null, fallbackStartTime);
+        }
+
+        String raw = new String(data, StandardCharsets.UTF_8).trim();
+        int sepIndex = raw.lastIndexOf('|');
+        if (sepIndex < 0) {
+            return new ParsedActionPayload(raw.isEmpty() ? null : raw, fallbackStartTime);
+        }
+
+        String idPart = raw.substring(0, sepIndex).trim();
+        String timePart = raw.substring(sepIndex + 1).trim();
+
+        long actionStartTime = fallbackStartTime;
+        try {
+            long parsedTime = Long.parseLong(timePart);
+            if (parsedTime > 0) {
+                actionStartTime = parsedTime;
+            }
+        } catch (NumberFormatException ignored) {
+            // No fallback ActionStartTime
+        }
+
+        return new ParsedActionPayload(idPart.isEmpty() ? null : idPart, actionStartTime);
+    }
+
+    @NonNull
+    public static Optional<CommandLogUpsertEventPayload> parseCommandLogUpsertEventPayload(@Nullable byte[] data) {
+        if (data == null || data.length == 0) {
+            return Optional.empty();
+        }
+
+        String json = new String(data, StandardCharsets.UTF_8).trim();
+        if (json.isEmpty()) {
+            return Optional.empty();
+        }
+
+        try {
+            CommandLogUpsertEventPayload payload = GSON.fromJson(json, CommandLogUpsertEventPayload.class);
+            if (payload == null) {
+                Log.w(TAG, "Null CommandLogUpsertEventPayload JSON: " + json);
+                return Optional.empty();
+            }
+            return Optional.of(payload);
+        } catch (JsonSyntaxException e) {
+            Log.e(TAG, "Failed to parse CommandLogUpsertEventPayload JSON", e);
+            return Optional.empty();
+        }
     }
 }

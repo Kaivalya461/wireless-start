@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
@@ -62,8 +62,9 @@
         <!-- Proximity Start Activity -->
         <activity
             android:name=".NearbyVehicleActivity"
-            android:label="Proximity: Start Engine"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:label="Wireless Start: Proximity Start"
+            android:icon="@mipmap/ic_shortcut_proximity_start"
+            android:theme="@style/Theme.NearbyVehicle.NoSlide"
             android:taskAffinity=""
             android:launchMode="singleInstance"
             android:excludeFromRecents="true"

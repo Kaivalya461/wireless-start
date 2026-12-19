@@ -33,4 +33,10 @@
     <color name="primary_action_color">#4CAF50</color>
     <color name="secondary_action_color">#FF5252</color>
     <color name="tertiary_action_color">#FF9800</color>
+
+    <!-- Accounts and Access   -->
+    <color name="text_tertiary">#9E9E9E</color>
+    <color name="danger_red">#EF5350</color>
+    <color name="danger_stroke">#55EF5350</color>
+    <color name="badge_owner_bg">#264A90E2</color>
 </resources>

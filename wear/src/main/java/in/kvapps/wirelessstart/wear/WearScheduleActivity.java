@@ -23,7 +23,7 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.Locale;
 
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.constant.Constants;
 import in.kvapps.wirelessstart.wear.util.ActionUtil;
 
 public class WearScheduleActivity extends Activity implements DataClient.OnDataChangedListener {

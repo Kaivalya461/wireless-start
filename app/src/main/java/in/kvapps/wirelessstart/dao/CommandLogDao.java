@@ -12,7 +12,7 @@ import in.kvapps.wirelessstart.model.CommandLogEntity;
 @Dao
 public interface CommandLogDao {
     @Insert
-    void insert(CommandLogEntity log);
+    long insert(CommandLogEntity log);
 
     @Query("SELECT * FROM command_logs WHERE macAddress = :macAddress ORDER BY timestamp DESC")
     LiveData<List<CommandLogEntity>> getLogsForVehicle(String macAddress);
@@ -26,4 +26,10 @@ public interface CommandLogDao {
 
     @Query("SELECT * FROM command_logs WHERE macAddress = :macAddress AND result = :successResult ORDER BY timestamp DESC LIMIT 1")
     CommandLogEntity getLatestSuccessfulLog(String macAddress, String successResult);
+
+    @Query("UPDATE command_logs SET timeTaken = :timeTaken WHERE id = :id")
+    void updateTimeTakenById(long id, long timeTaken);
+
+    @Query("UPDATE command_logs SET command = :command, result = :result, timeTaken = :timeTaken WHERE id = :id")
+    void updateCommandResultAndTimeById(long id, String command, String result, long timeTaken);
 }

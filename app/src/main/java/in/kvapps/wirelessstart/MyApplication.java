@@ -5,90 +5,86 @@ import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.ProcessLifecycleOwner;
 
+import java.util.Map;
+
+import javax.inject.Inject;
+
+import dagger.hilt.android.HiltAndroidApp;
+import in.kvapps.wirelessstart.ble.BackgroundVehicleEventManager;
 import in.kvapps.wirelessstart.ble.BleCommandManager;
 import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.ble.VehicleDistanceManager;
-import in.kvapps.wirelessstart.ble.BackgroundVehicleEventManager;
+import in.kvapps.wirelessstart.ble.security.BleAuthCoordinator;
+import in.kvapps.wirelessstart.ble.security.TrustedUserStore;
 import in.kvapps.wirelessstart.data.PreferenceManager;
+import in.kvapps.wirelessstart.domain.DeviceProtocolHandler;
 import in.kvapps.wirelessstart.repository.CommandLogsRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
+import in.kvapps.wirelessstart.util.VehicleCloudSync;
 
+@HiltAndroidApp
 public class MyApplication extends android.app.Application {
 
-    private BleManager bleManager;
-    private PreferenceManager preferenceManager;
-    private VehicleRepository vehicleRepository;
-    private WearSyncManager wearSyncManager;
-    private BackgroundVehicleEventManager backgroundVehicleEventManager;
-    private BleCommandManager bleCommandManager;
-    private CommandLogsRepository commandLogsRepository;
+    @Inject BleManager bleManager;
+    @Inject PreferenceManager preferenceManager;
+    @Inject VehicleRepository vehicleRepository;
+    @Inject BackgroundVehicleEventManager backgroundVehicleEventManager;
+    @Inject TrustedUserStore trustedUserStore;
+    @Inject BleCommandManager bleCommandManager;
+    @Inject VehicleDistanceManager vehicleDistanceManager;
+    @Inject WearSyncManager wearSyncManager;
+    @Inject CommandLogsRepository commandLogsRepository;
+    @Inject VehicleCloudSync vehicleCloudSync;
+    @Inject BleAuthCoordinator bleAuthCoordinator;
+    @Inject DeviceProtocolHandler deviceProtocolHandler;
 
     @Override
     public void onCreate() {
         super.onCreate();
 
-        preferenceManager = new PreferenceManager(this);
+        preloadVehicleThresholdsAsync(vehicleDistanceManager, vehicleRepository);
 
-        // Initialize VehicleRepository once globally
-        vehicleRepository = new VehicleRepository(this);
+        observeForegroundLifecycle();
+    }
 
-        // Centralize BleManager initialization here once at application startup
-        bleManager = new BleManager(this, null);
-
-        // Initialize BackgroundVehicleEventManager as a single instance app-wide
-        backgroundVehicleEventManager = BackgroundVehicleEventManager.getInstance(this);
-
-        // Initialize BleCommandManager as a single instance app-wide
-        bleCommandManager = BleCommandManager.getInstance(this);
-
-        // Initialize WearSyncManager as a single instance app-wide
-        wearSyncManager = WearSyncManager.getInstance(this);
-
-        VehicleDistanceManager.getInstance(this);
-
-        commandLogsRepository = CommandLogsRepository.getInstance(this);
-
-        // Observe when the app comes to the foreground
+    private void observeForegroundLifecycle() {
         ProcessLifecycleOwner.get().getLifecycle().addObserver(new DefaultLifecycleObserver() {
             @Override
             public void onStart(@NonNull LifecycleOwner owner) {
                 DefaultLifecycleObserver.super.onStart(owner);
 
-                var defaultVehicle = vehicleRepository.getDefaultVehicle();
-                if (!preferenceManager.isForegroundServiceEnabled()
-                        && bleManager != null
-                        && defaultVehicle != null
-                        && !bleManager.isConnected(defaultVehicle.getMacAddress())) {
+                if (!preferenceManager.isForegroundServiceEnabled() && bleManager != null) {
                     bleManager.startMultiVehicleScan();
                 }
             }
         });
     }
 
-    public BleManager getBleManager() {
-        return bleManager;
+    public VehicleCloudSync getVehicleCloudSync() {
+        return vehicleCloudSync;
     }
 
-    public PreferenceManager getPreferenceManager() {
-        return preferenceManager;
-    }
+    private void preloadVehicleThresholdsAsync(VehicleDistanceManager distanceManager,
+                                               VehicleRepository vehicleRepository) {
+        if (distanceManager == null) {
+            return;
+        }
 
-    public VehicleRepository getVehicleRepository() {
-        return vehicleRepository;
-    }
-
-    public WearSyncManager getWearSyncManager() {
-        return wearSyncManager;
-    }
-
-    public BackgroundVehicleEventManager getBackgroundVehicleEventManager() {
-        return backgroundVehicleEventManager;
-    }
-    public BleCommandManager getBleCommandManager() {
-        return bleCommandManager;
-    }
-
-    public CommandLogsRepository getCommandLogsRepository() {
-        return commandLogsRepository;
+        vehicleRepository.getAllVehicleThresholdsAsync(thresholdMap -> {
+            if (thresholdMap == null || thresholdMap.isEmpty()) {
+                return;
+            }
+            for (Map.Entry<String, VehicleRepository.ThresholdPair> entry : thresholdMap.entrySet()) {
+                String mac = entry.getKey();
+                VehicleRepository.ThresholdPair pair = entry.getValue();
+                if (mac != null && pair != null) {
+                    distanceManager.preloadVehicleThresholds(
+                            mac,
+                            pair.connectThreshold,
+                            pair.disconnectThreshold
+                    );
+                }
+            }
+        });
     }
 }

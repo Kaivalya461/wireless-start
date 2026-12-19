@@ -1,6 +1,7 @@
 #include "Relay.h"
 #include "BleManager.h"
 #include "ConfigManager.h"
+#include "AuthManager.h"
 
 DeviceConfig currentConfig;
 
@@ -33,13 +34,14 @@ void setup() {
     // NOW burn the config safely after Serial is ready to print messages
     // Make sure the vehicle name is <= 9 characters to stay within the default BLE ATT MTU limit of nrf52.
     // burnVehicleConfig("Bike", 1, 1, 0, 0, 1);
+    // authResetAllSlots();
 
     // 4. Initialize sub-components (Pass currentConfig.deviceName to your BLE init)
     initRelays();
     initBle();
 
     if (usbConnected) {
-        Serial.println(">>> Modular Scooter Controller Initialized (Low Power Mode Ready)!");
+        Serial.println(">>> Modular Scooter Controller Initialized! ---> (v5.2 - Separate Ble Characs)");
     }
 }
 
@@ -53,12 +55,13 @@ void loop() {
     // 3. Scheduled Engine Start/Kill Task Check
     checkScheduledEngineTask();
 
-    // 4. Monitor and manage BLE advertising state
-    // (Note: Adafruit Bluefruit handles this via async callbacks,
-    // so updateBleAdvertisingState() can be empty or omitted)
+    // 4. Empty Call - Monitor and manage BLE advertising state
     updateBleAdvertisingState();
 
-    // 5. POWER OPTIMIZATION: Put the CPU to sleep until the next
+    // 5. Auto Reset Owner if unclaimed within 15sec of CLAIM_OWNER window
+    updateOnDisconnect();
+
+    // 6. POWER OPTIMIZATION: Put the CPU to sleep until the next
     // millisecond timer tick, relay event, or Bluetooth interrupt.
     // This stops the CPU from busy-waiting and drops current dramatically.
     // Bench Test observations: With BLE Advert mode (from average 5.XmA to 0.5mA current draw)

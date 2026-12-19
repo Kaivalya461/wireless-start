@@ -39,9 +39,12 @@ import in.kvapps.wirelessstart.view.GlowCardView;
 public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdapter.VehicleViewHolder> {
 
     private final VehicleActionListener listener;
+    private final PreferenceManager preferenceManager;
+    private final VehicleDistanceManager vehicleDistanceManager;
     private final Handler handler = new Handler(Looper.getMainLooper());
     protected static List<ConnectionState> lastSeenEligibleStatusList = List.of(ConnectionState.DISCONNECTED, ConnectionState.SCANNING);
     public static final String PAYLOAD_VOLTAGE = "PAYLOAD_VOLTAGE";
+    public static final String PAYLOAD_GLOW = "PAYLOAD_GLOW";
 
     public interface VehicleActionListener {
         void onStartClick(Vehicle vehicle, int position);
@@ -52,9 +55,13 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
         void onCommandLogsClick(Vehicle vehicle, int position);
     }
 
-    public VehicleAdapter(VehicleActionListener listener) {
+    public VehicleAdapter(VehicleActionListener listener,
+                          PreferenceManager preferenceManager,
+                          VehicleDistanceManager vehicleDistanceManager) {
         super(DIFF_CALLBACK);
         this.listener = listener;
+        this.preferenceManager = preferenceManager;
+        this.vehicleDistanceManager = vehicleDistanceManager;
     }
 
     private static final DiffUtil.ItemCallback<VehicleWithSettings> DIFF_CALLBACK = new DiffUtil.ItemCallback<>() {
@@ -75,26 +82,34 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
 
             if (v1 == null || v2 == null) return false;
 
-            // Check if settings contents match (handling potential nulls safely)
-            boolean areSettingsSame;
-            if (s1 == null && s2 == null) {
-                areSettingsSame = true;
-            } else if (s1 == null || s2 == null) {
-                areSettingsSame = false;
-            } else {
-                areSettingsSame = s1.isStartEngineEnabled() == s2.isStartEngineEnabled() &&
-                        s1.isStopEngineEnabled() == s2.isStopEngineEnabled() &&
-                        s1.isPowerSwitchEnabled() == s2.isPowerSwitchEnabled();
-            }
+            boolean areSettingsSame = (s1 == null && s2 == null) || (s1 != null && s2 != null &&
+                    s1.isStartEngineEnabled() == s2.isStartEngineEnabled() &&
+                    s1.isStopEngineEnabled() == s2.isStopEngineEnabled() &&
+                    s1.isPowerSwitchEnabled() == s2.isPowerSwitchEnabled());
 
-            return v1.isConnected() == v2.isConnected() &&
+            return v1.isDefault() == v2.isDefault() &&
+                    v1.isConnected() == v2.isConnected() &&
                     v1.isBusy() == v2.isBusy() &&
-                    v1.isDefault() == v2.isDefault() &&
                     v1.isPoweredOn() == v2.isPoweredOn() &&
                     Objects.equals(v1.getName(), v2.getName()) &&
                     Objects.equals(v1.getVoltage(), v2.getVoltage()) &&
                     Objects.equals(v1.getStatusText(), v2.getStatusText()) &&
                     areSettingsSame;
+        }
+
+        @Override
+        public Object getChangePayload(@NonNull VehicleWithSettings oldItem, @NonNull VehicleWithSettings newItem) {
+            Vehicle v1 = oldItem.getVehicle();
+            Vehicle v2 = newItem.getVehicle();
+            if (v1 == null || v2 == null) return null;
+
+            if (v1.isDefault() != v2.isDefault() || v1.isConnected() != v2.isConnected()) {
+                return PAYLOAD_GLOW;
+            }
+            if (!Objects.equals(v1.getVoltage(), v2.getVoltage())) {
+                return PAYLOAD_VOLTAGE;
+            }
+            return null;
         }
     };
 
@@ -116,6 +131,9 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
                 for (Object payload : payloads) {
                     if (PAYLOAD_VOLTAGE.equals(payload)) {
                         holder.updateVoltage(item.getVehicle().getVoltage());
+                    } else if (PAYLOAD_GLOW.equals(payload)) {
+                        // Instant partial update without re-binding click listeners or views
+                        holder.updateGlowState(item.getVehicle().isDefault(), item.getVehicle().isConnected());
                     }
                 }
             }
@@ -125,7 +143,8 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
     @Override
     public void onBindViewHolder(@NonNull VehicleViewHolder holder, int position) {
         VehicleWithSettings item = getItem(position);
-        holder.bind(item.getVehicle(), item.getVehicleSettings(), listener, position);
+        holder.bind(item.getVehicle(), item.getVehicleSettings(), listener, position,
+                preferenceManager, vehicleDistanceManager);
     }
 
     public void triggerCooldown(Vehicle vehicle, long cooldownMillis) {
@@ -208,7 +227,8 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
             statusBarParent = (ViewGroup) viewStatusBar.getParent();
         }
 
-        public void bind(Vehicle vehicle, VehicleSettings settings, VehicleActionListener listener, int position) {
+        public void bind(Vehicle vehicle, VehicleSettings settings, VehicleActionListener listener, int position,
+                         PreferenceManager preferenceManager, VehicleDistanceManager vehicleDistanceManager) {
             txtVehicleName.setText(vehicle.getName() != null ? vehicle.getName() : "Unit #" + vehicle.getId());
 
             VehicleControlType controlType = VehicleControlType.START_STOP; // default fallback
@@ -223,9 +243,6 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
             // Set button texts dynamically from the enum
             btnStart.setText(controlType.getPrimaryActionText());
             btnStop.setText(controlType.getSecondaryActionText());
-
-            MyApplication app = (MyApplication) itemView.getContext().getApplicationContext();
-            PreferenceManager preferenceManager = app.getPreferenceManager();
 
             ConnectionStateRepository.DeviceConnectionState connectionState =
                     ConnectionStateRepository.getInstance().getState(vehicle.getMacAddress());
@@ -248,7 +265,7 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
                 currentAnimatedWidth = 0f;
             }
 
-            updateConnectionState(vehicle, state, liveRssi);
+            updateConnectionState(vehicle, state, liveRssi, settings, vehicleDistanceManager);
 
             boolean isActive = vehicle.isDefault();
             txtActiveBadge.setVisibility(isActive ? View.VISIBLE : View.GONE);
@@ -309,7 +326,7 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
             return statusText;
         }
 
-        public void updateConnectionState(Vehicle vehicle, ConnectionState state, int rssiValue) {
+        public void updateConnectionState(Vehicle vehicle, ConnectionState state, int rssiValue, VehicleSettings settings, VehicleDistanceManager vehicleDistanceManager) {
             viewStatusBar.animate().cancel();
             if (activeAnimator != null) {
                 activeAnimator.cancel();
@@ -318,7 +335,7 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
 
             int parentWidth = statusBarParent.getWidth();
             if (parentWidth == 0) {
-                statusBarParent.post(() -> updateConnectionState(vehicle, state, rssiValue));
+                statusBarParent.post(() -> updateConnectionState(vehicle, state, rssiValue, settings, vehicleDistanceManager));
                 return;
             }
 
@@ -346,8 +363,8 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
                     colorRes = R.color.status_nearby;
                     viewStatusBar.setBackgroundColor(ContextCompat.getColor(itemView.getContext(), colorRes));
 
-                    int smoothWidth = VehicleDistanceManager.getInstance()
-                            .getSmoothedWidth(vehicle.getMacAddress(), rssiValue, parentWidth);
+                    int smoothWidth = vehicleDistanceManager
+                            .getSmoothedWidth(vehicle.getMacAddress(), rssiValue, parentWidth, settings.getConnectRssiThreshold());
 
                     if (currentAnimatedWidth == 0f && startWidth > 0) {
                         currentAnimatedWidth = startWidth;
@@ -403,6 +420,11 @@ public class VehicleAdapter extends ListAdapter<VehicleWithSettings, VehicleAdap
 
         public void updateVoltage(String voltage) {
             txtVoltageValue.setText(voltage);
+        }
+
+        public void updateGlowState(boolean isActive, boolean isConnected) {
+            txtActiveBadge.setVisibility(isActive ? View.VISIBLE : View.GONE);
+            cardVehicleItem.setGlowActive(isActive && isConnected);
         }
     }
 }

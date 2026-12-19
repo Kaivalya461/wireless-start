@@ -4,8 +4,10 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include <string.h>
+#include "AuthManager.h"
 
-// Define your persistent configuration structure (matches nRF52 layout)
+// Define your persistent configuration structure
 struct DeviceConfig {
     char deviceName[32];
     bool isStartEnabled;
@@ -13,21 +15,23 @@ struct DeviceConfig {
     bool liveBatteryVoltageEnabled;
     bool isPowerSwitchEnabled;
     bool ackNotificationsEnabled;
+    AuthSlot authSlots[MAX_AUTH_SLOTS];
     uint32_t magic_header;
 };
 
-// Magic Header to invalidate old flash layouts cleanly
-const uint32_t CONFIG_MAGIC_HEADER = 0xCAFEB001;
+// Bumped magic header so legacy configs without authSlots reset cleanly
+const uint32_t CONFIG_MAGIC_HEADER = 0xCAFEB002;
 
 // Default configuration values
 const DeviceConfig DEFAULT_CONFIG = {
-        "Bike",   // Default BLE Name
-        true,                       // isStartEnabled
-        true,                       // isStopEnabled
-        true,                       // liveBatteryVoltageEnabled
-        false,                      // isPowerSwitchEnabled
-        true,                       // ackNotificationsEnabled
-        CONFIG_MAGIC_HEADER         // Magic number verification
+    "Bike",                     // Default BLE Name
+    true,                       // isStartEnabled
+    true,                       // isStopEnabled
+    true,                       // liveBatteryVoltageEnabled
+    false,                      // isPowerSwitchEnabled
+    true,                       // ackNotificationsEnabled
+    {},                         // authSlots (all inactive/zeroed)
+    CONFIG_MAGIC_HEADER         // Magic number verification
 };
 
 // Global instance declaration safely defined for header-only inclusion
@@ -53,20 +57,21 @@ inline void loadConfig() {
         prefs.end();
     } else {
         prefs.end();
-        // Size mismatch or first boot -> load and save defaults
         currentConfig = DEFAULT_CONFIG;
         saveConfig();
     }
 
-    // Verify magic header
     if (currentConfig.magic_header != CONFIG_MAGIC_HEADER) {
         currentConfig = DEFAULT_CONFIG;
         saveConfig();
     }
 }
 
-// Function to burn/reset configuration into ESP32 flash
+// Burn/reset vehicle configuration while preserving provisioned auth slots
 inline void burnVehicleConfig(const char* name, bool startEn, bool stopEn, bool battEn, bool powerEn, bool ackEn) {
+    AuthSlot preservedSlots[MAX_AUTH_SLOTS];
+    memcpy(preservedSlots, currentConfig.authSlots, sizeof(preservedSlots));
+
     memset(&currentConfig, 0, sizeof(DeviceConfig));
     strncpy(currentConfig.deviceName, name, sizeof(currentConfig.deviceName) - 1);
     currentConfig.isStartEnabled = startEn;
@@ -74,6 +79,7 @@ inline void burnVehicleConfig(const char* name, bool startEn, bool stopEn, bool 
     currentConfig.liveBatteryVoltageEnabled = battEn;
     currentConfig.isPowerSwitchEnabled = powerEn;
     currentConfig.ackNotificationsEnabled = ackEn;
+    memcpy(currentConfig.authSlots, preservedSlots, sizeof(preservedSlots));
     currentConfig.magic_header = CONFIG_MAGIC_HEADER;
 
     saveConfig();

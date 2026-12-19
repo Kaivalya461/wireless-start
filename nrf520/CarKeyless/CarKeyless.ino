@@ -2,6 +2,7 @@
 #include "BleManager.h"
 #include "ConfigManager.h"
 #include "BatteryManager.h"
+#include "AuthManager.h"
 
 DeviceConfig currentConfig;
 
@@ -34,6 +35,7 @@ void setup() {
     // NOW burn the config safely after Serial is ready to print messages
     // Make sure the vehicle name is <= 9 characters to stay within the default BLE ATT MTU limit of nrf52.
     // burnVehicleConfig("Car", 1, 1, 1, 1, 1);
+    // authResetAllSlots();
 
     // 4. Initialize sub-components
     initRelays();
@@ -42,7 +44,7 @@ void setup() {
 
     if (usbConnected) {
         Serial.print("Loaded Device Name: "); Serial.println(currentConfig.deviceName);
-        Serial.println(">>> Modular Keyless Controller Initialized (Low Power Mode Ready)! ---> (v4.2)");
+        Serial.println(">>> Modular Keyless Controller Initialized! ---> (v5.2 - Separate Ble Characs)");
     }
 }
 
@@ -50,13 +52,14 @@ void loop() {
     // 1. Maintain background relay timers asynchronously
     updateRelayPulses();
 
-    // 2. Monitor and manage BLE advertising state
+    // 2. Empty Call - Monitor and manage BLE advertising state
     updateBleAdvertisingState();
 
     // 3. Update battery monitoring tasks
     updateBatteryTask();
 
-    // 4. Lock and Power Off on Disconnect
+    // 4. - Lock and Power Off on Disconnect
+    //    - Auto Reset Owner if unclaimed within 15sec of CLAIM_OWNER window
     updateOnDisconnect();
 
     // 4. POWER OPTIMIZATION: Put the CPU to sleep until the next

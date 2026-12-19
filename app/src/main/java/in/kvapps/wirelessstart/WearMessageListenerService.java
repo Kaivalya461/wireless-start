@@ -5,6 +5,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import com.google.android.gms.wearable.DataEvent;
 import com.google.android.gms.wearable.DataEventBuffer;
 import com.google.android.gms.wearable.DataItem;
@@ -13,136 +16,296 @@ import com.google.android.gms.wearable.DataMapItem;
 import com.google.android.gms.wearable.MessageEvent;
 import com.google.android.gms.wearable.WearableListenerService;
 
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+
+import javax.inject.Inject;
+
+import dagger.hilt.android.AndroidEntryPoint;
 import in.kvapps.wirelessstart.ble.BleCommandManager;
 import in.kvapps.wirelessstart.ble.BleDeviceSession;
 import in.kvapps.wirelessstart.ble.BleForegroundService;
 import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.data.PreferenceManager;
+import in.kvapps.wirelessstart.dto.CmdRequestDto;
 import in.kvapps.wirelessstart.enums.CommandActionType;
 import in.kvapps.wirelessstart.model.CommandLogEntity;
+import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleSettings;
 import in.kvapps.wirelessstart.repository.CommandLogsRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.constant.Constants;
+import in.kvapps.wirelessstart.shared.enums.CommandSource;
+import in.kvapps.wirelessstart.shared.model.CommandLogUpsertEventPayload;
 import in.kvapps.wirelessstart.util.AppLogger;
 import in.kvapps.wirelessstart.util.FeedbackUtils;
 import in.kvapps.wirelessstart.util.VehicleUtils;
+import in.kvapps.wirelessstart.util.WearSyncUtils;
 
-// Listener to consume messages sent by Wear App
+// Listener to consume messages and data items sent by the Wear app
+@AndroidEntryPoint
 public class WearMessageListenerService extends WearableListenerService {
     private static final String TAG = Constants.WEAR_DATA_LAYER_TAG;
-    private BleManager bleManager;
-    private VehicleRepository vehicleRepository;
-    private PreferenceManager preferenceManager;
+    private static final long SCHEDULE_CONFIRM_DELAY_MS = 500L;
+    private static final int IO_THREAD_POOL_SIZE = 2;
+
+    @Inject BleManager bleManager;
+    @Inject VehicleRepository vehicleRepository;
+    @Inject PreferenceManager preferenceManager;
+    @Inject BleCommandManager bleCommandManager;
+    @Inject CommandLogsRepository commandLogsRepository;
+
+    private ExecutorService wearExecutor;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Override
     public void onCreate() {
         super.onCreate();
-        MyApplication app = (MyApplication) getApplication();
-        preferenceManager = app.getPreferenceManager();
-        bleManager = app.getBleManager();
-        vehicleRepository = app.getVehicleRepository();
+        wearExecutor = createWearExecutor();
     }
 
     @Override
     public void onDestroy() {
         super.onDestroy();
+        mainHandler.removeCallbacksAndMessages(null);
+        shutdownExecutor(wearExecutor);
     }
 
     @Override
-    public void onMessageReceived(MessageEvent messageEvent) {
+    public void onMessageReceived(@NonNull MessageEvent messageEvent) {
         String path = messageEvent.getPath();
         Log.d(TAG, "Received watch route path: " + path);
 
-        var selectedVehicle = vehicleRepository.getDefaultVehicle();
-        if (selectedVehicle == null || selectedVehicle.getMacAddress() == null) {
-            AppLogger.logToDatabaseAndLogcat(this, TAG, "[BLE BACKGROUND] No target vehicle found for watch command.");
-            FeedbackUtils.sendCmdResultAckToWatch(this, Constants.COMMAND_SYSTEM_FAILURE);
-            return;
-        }
+        WearSyncUtils.ParsedActionPayload parsed = WearSyncUtils.parseActionPayload(messageEvent.getData());
+        String vehicleId = parsed.vehicleId();
+        long actionStartTime = parsed.actionStartTime();
 
-        String mac = selectedVehicle.getMacAddress();
-        VehicleSettings settings = vehicleRepository.getSettingsForVehicle(selectedVehicle.getId());
-        CommandActionType action;
-
-        // Determine action based on which path was triggered from the watch
         if (Constants.START_PATH.equals(path)) {
-            // Explicit START button pressed
-            action = CommandActionType.PRIMARY;
-            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] Explicit START path received.");
-
+            AppLogger.logToDatabaseAndLogcat(this, TAG,
+                    "[WATCH] Explicit START path received. vehicleId=" + vehicleId + ", actionStartTime=" + actionStartTime);
+            handleControlPath(CommandActionType.PRIMARY, vehicleId, false, actionStartTime);
         } else if (Constants.STOP_PATH.equals(path)) {
-            // Explicit STOP button pressed
-            action = CommandActionType.SECONDARY;
-            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] Explicit STOP path received.");
-
+            AppLogger.logToDatabaseAndLogcat(this, TAG,
+                    "[WATCH] Explicit STOP path received. vehicleId=" + vehicleId + ", actionStartTime=" + actionStartTime);
+            handleControlPath(CommandActionType.SECONDARY, vehicleId, false, actionStartTime);
         } else if (Constants.FLIP_FLOP_PATH.equals(path)) {
-            // New Flip-Flop Shortcut triggered: Inspect last successful command log
-            String primaryActionText = VehicleUtils.getVehicleActionText(settings, true);
-            CommandLogEntity lastLog = CommandLogsRepository.getInstance(this).getLatestSuccessfulLog(mac);
-
-            if (lastLog != null && lastLog.getCommand() != null &&
-                    lastLog.getCommand().toUpperCase().startsWith(primaryActionText.toUpperCase())) {
-                // Last successful was Primary (START / UNLOCK) -> Now trigger Secondary (STOP / LOCK)
-                action = CommandActionType.SECONDARY;
-            } else {
-                // Last successful was Secondary or no logs exist -> Trigger Primary (START / UNLOCK)
-                action = CommandActionType.PRIMARY;
-            }
-//            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] Flip-flop path received. Selected action: " + action);
-
-        } else {
-            // Unrecognized path
-            return;
-        }
-
-        // Execute command
-        BleCommandManager.getInstance(this).sendCommand(
-                mac,
-                action,
-                resultPayload -> FeedbackUtils.sendCmdResultAckToWatch(this, resultPayload.getResult()),
-                true // came from watch
-        );
-
-        if (preferenceManager.isForegroundServiceEnabled()) {
-            Intent serviceIntent = new Intent(this, BleForegroundService.class);
-            startForegroundService(serviceIntent);
+            handleControlPath(null, vehicleId, true, actionStartTime);
+        } else if (Constants.COMMAND_LOG_UPSERT_PATH.equals(path)) {
+            Optional<CommandLogUpsertEventPayload> incomingPayloadOpt = WearSyncUtils.parseCommandLogUpsertEventPayload(messageEvent.getData());
+            incomingPayloadOpt.ifPresent(
+                    this::handleCommandLogUpsertEntry
+            );
         }
     }
 
-    // --- Handle Data Layer Synchronization for Engine-Run Schedules ---
+    private void handleCommandLogUpsertEntry(CommandLogUpsertEventPayload payload) {
+        Log.i("Elapsed Time Check (WATCH Event)", "timeTaken -> " + payload.timeTaken() + ", payload.commandLogId() -> " + payload.commandLogId());
+        if (payload.timeTaken() != null) {
+            commandLogsRepository.updateTimeTakenAsync(payload.commandLogId(), payload.timeTaken());
+        }
+    }
+
     @Override
-    public void onDataChanged(DataEventBuffer dataEvents) {
+    public void onDataChanged(@NonNull DataEventBuffer dataEvents) {
         super.onDataChanged(dataEvents);
 
         for (DataEvent event : dataEvents) {
-            if (event.getType() == DataEvent.TYPE_CHANGED) {
-                DataItem item = event.getDataItem();
-                if (Constants.ENGINE_SCHEDULE_PATH.equals(item.getUri().getPath())) {
-                    DataMap dataMap = DataMapItem.fromDataItem(item).getDataMap();
-                    long targetEpoch = dataMap.getLong(Constants.KEY_SCHEDULE_EPOCH, -1);
+            if (event.getType() != DataEvent.TYPE_CHANGED) {
+                continue;
+            }
+            DataItem item = event.getDataItem();
+            if (!Constants.ENGINE_SCHEDULE_PATH.equals(item.getUri().getPath())) {
+                continue;
+            }
 
-                    if (targetEpoch >= 0) {
-                        AppLogger.logToDatabaseAndLogcat(this, TAG, "Received Schedule Epoch from Wear: " + targetEpoch);
-                        executeScheduledEngineRunEvent(targetEpoch);
-                    }
-                }
+            DataMap dataMap = DataMapItem.fromDataItem(item).getDataMap();
+            long targetEpoch = dataMap.getLong(Constants.KEY_SCHEDULE_EPOCH, -1L);
+            if (targetEpoch >= 0L) {
+                AppLogger.logToDatabaseAndLogcat(this, TAG, "Received Schedule Epoch from Wear: " + targetEpoch);
+                executeScheduledEngineRunEvent(targetEpoch);
             }
         }
     }
 
-    private void executeScheduledEngineRunEvent(long targetEpoch) {
-        var selectedVehicle = vehicleRepository.getDefaultVehicle();
-        if (bleManager != null && selectedVehicle != null) {
-            BleDeviceSession session = bleManager.getSession(selectedVehicle.getMacAddress());
-            if (session != null && session.isConnected()) {
-                session.sendScheduledEpoch(targetEpoch);
+    // --- Watch Command Execution ---
 
-                // send a request for the schedule to confirm that target has received the data
-                new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                    if (session.isConnected()) session.requestScheduleFromEsp32();
-                }, 500);
+    private void handleControlPath(@Nullable CommandActionType explicitAction, @Nullable String vehicleId, boolean isFlipFlop, long actionStartTime) {
+        runOnWearExecutor(() -> {
+            Vehicle selectedVehicle = loadSelectedVehicleSync(vehicleId);
+            if (selectedVehicle == null) {
+                AppLogger.logToDatabaseAndLogcat(this, TAG, "[BLE BACKGROUND] No target vehicle found for watch command.");
+                mainHandler.post(() -> FeedbackUtils.sendCmdResultAckToWatch(this, Constants.COMMAND_SYSTEM_FAILURE));
+                return;
             }
+
+            String mac = selectedVehicle.getMacAddress();
+            VehicleSettings settings = null;
+            CommandActionType actionToRun = explicitAction;
+
+            if (isFlipFlop) {
+                CompletableFuture<CommandLogEntity> latestLogFuture = CompletableFuture.supplyAsync(
+                        () -> commandLogsRepository.getLatestSuccessfulLog(mac),
+                        wearExecutor
+                );
+
+                settings = vehicleRepository.getSettingsForVehicle(selectedVehicle.getId());
+                CommandLogEntity lastLog = awaitLatestLog(latestLogFuture);
+
+                actionToRun = resolveFlipFlopActionSync(settings, lastLog);
+            }
+
+            if (actionToRun == null) {
+                return;
+            }
+
+            VehicleSettings resolvedSettings = settings;
+            CommandActionType finalActionToRun = actionToRun;
+            mainHandler.post(() -> dispatchWatchCommand(selectedVehicle, resolvedSettings, finalActionToRun, actionStartTime));
+        });
+    }
+
+    @Nullable
+    private CommandLogEntity awaitLatestLog(@NonNull CompletableFuture<CommandLogEntity> latestLogFuture) {
+        try {
+            return latestLogFuture.get(2, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] Interrupted waiting for latest command log: " + e.getMessage());
+            return null;
+        } catch (Exception e) {
+            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] Failed to fetch latest command log in parallel: " + e.getMessage());
+            return null;
+        }
+    }
+
+    private CommandActionType resolveFlipFlopActionSync(@Nullable VehicleSettings settings, @Nullable CommandLogEntity lastLog) {
+        String primaryActionText = VehicleUtils.getVehicleActionText(settings, true);
+
+        boolean lastWasPrimary = primaryActionText != null
+                && lastLog != null
+                && lastLog.getCommand() != null
+                && lastLog.getCommand().toUpperCase().startsWith(primaryActionText.toUpperCase());
+
+        return lastWasPrimary ? CommandActionType.SECONDARY : CommandActionType.PRIMARY;
+    }
+
+    private void dispatchWatchCommand(
+            @NonNull Vehicle vehicle,
+            @Nullable VehicleSettings settings,
+            @NonNull CommandActionType action,
+            long actionStartedAt
+    ) {
+        ensureBleForegroundServiceStarted();
+
+        var request = new CmdRequestDto(
+                vehicle.getMacAddress(),
+                action,
+                false,
+                resultPayload -> FeedbackUtils.sendCmdResultAckToWatch(this, resultPayload.getResult()),
+                actionStartedAt,
+                CommandSource.WATCH
+        );
+        bleCommandManager.sendCommand(request, vehicle, settings);
+    }
+
+    // --- Engine-Run Schedule Sync ---
+
+    private void executeScheduledEngineRunEvent(long targetEpoch) {
+        runOnWearExecutor(() -> {
+            Vehicle selectedVehicle = loadSelectedVehicleSync(null);
+            if (selectedVehicle == null) {
+                return;
+            }
+
+            String mac = selectedVehicle.getMacAddress();
+            mainHandler.post(() -> syncScheduleWithSession(mac, targetEpoch));
+        });
+    }
+
+    private void syncScheduleWithSession(@NonNull String mac, long targetEpoch) {
+        if (bleManager == null) {
+            return;
+        }
+        BleDeviceSession session = bleManager.getSession(mac);
+        if (session == null || !session.isConnected()) {
+            return;
+        }
+
+        session.sendScheduledEpoch(targetEpoch);
+        mainHandler.postDelayed(() -> {
+            if (session.isConnected()) {
+                session.requestScheduleFromEsp32();
+            }
+        }, SCHEDULE_CONFIRM_DELAY_MS);
+    }
+
+    // --- Background Vehicle Lookup ---
+
+    @Nullable
+    private Vehicle loadSelectedVehicleSync(@Nullable String vehicleId) {
+        if (vehicleRepository == null) {
+            return null;
+        }
+        Vehicle selectedVehicle = vehicleId != null ? vehicleRepository.getVehicleById(vehicleId)
+                : vehicleRepository.getDefaultVehicle();
+        if (selectedVehicle == null || selectedVehicle.getMacAddress() == null || selectedVehicle.getMacAddress().trim().isEmpty()) {
+            return null;
+        }
+        return selectedVehicle;
+    }
+
+    private void ensureBleForegroundServiceStarted() {
+        if (preferenceManager == null || !preferenceManager.isForegroundServiceEnabled()) {
+            return;
+        }
+        try {
+            Intent serviceIntent = new Intent(this, BleForegroundService.class);
+            startForegroundService(serviceIntent);
+        } catch (Exception ex) {
+            AppLogger.logToDatabaseAndLogcat(
+                    this,
+                    TAG,
+                    "[BLE BACKGROUND] Unable to start BleForegroundService: " + ex.getMessage()
+            );
+        }
+    }
+
+    private ExecutorService createWearExecutor() {
+        return Executors.newFixedThreadPool(IO_THREAD_POOL_SIZE, runnable -> {
+            Thread thread = new Thread(runnable, "WearCommandWorker");
+            thread.setPriority(Thread.NORM_PRIORITY);
+            return thread;
+        });
+    }
+
+    private void shutdownExecutor(@Nullable ExecutorService executor) {
+        if (executor == null) {
+            return;
+        }
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(500, TimeUnit.MILLISECONDS)) {
+                executor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            executor.shutdownNow();
+        }
+    }
+
+    private void runOnWearExecutor(@NonNull Runnable task) {
+        if (wearExecutor == null || wearExecutor.isShutdown() || wearExecutor.isTerminated()) {
+            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] wearExecutor unavailable; skipping task.");
+            return;
+        }
+        try {
+            wearExecutor.execute(task);
+        } catch (RejectedExecutionException ex) {
+            AppLogger.logToDatabaseAndLogcat(this, TAG, "[WATCH] wearExecutor rejected task: " + ex.getMessage());
         }
     }
 }

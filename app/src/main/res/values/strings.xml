@@ -15,7 +15,20 @@
 
     <!-- Edit Config (aka Manage Vehicles) UI Strings   -->
     <string name="setting_start_pulse_duration_desc">Configure START engine pulse duration. Default is 1 second.</string>
-    <string name="setting_stop_pulse_duration_desc">Configure STOP engine pulse duration. Default is 4 second.</string>
+    <string name="setting_stop_pulse_duration_desc">Configure STOP engine pulse duration. Default is 3 second.</string>
     <string name="setting_connect_rssi_desc">Minimum signal strength required for connection. Default is -75 dBm.</string>
     <string name="setting_disconnect_rssi_desc">Signal drop required to trigger disconnection. Default is -85 dBm.</string>
+
+    <!-- Account And Access Activity  -->
+    <string name="action_back">Back</string>
+    <string name="title_account_access">Account &amp; Access</string>
+    <string name="action_sign_out">Sign Out</string>
+    <string name="signup_title_no_owner">No Owner Account Configured</string>
+    <string name="signup_subtitle_owner_setup">Set up the owner account to manage vehicle access and sync credentials.</string>
+    <string name="action_sign_up">Sign Up</string>
+    <string name="cd_owner_avatar">Owner avatar</string>
+    <string name="badge_owner_you">YOU</string>
+    <string name="section_vehicle_access">Vehicle Access</string>
+    <string name="action_cloud_restore">Cloud Restore</string>
+    <string name="msg_no_internet_cloud_sync">No internet connection. Cloud Sync is unavailable.</string>
 </resources>

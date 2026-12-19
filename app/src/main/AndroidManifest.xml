@@ -21,10 +21,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:name=".MyApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
@@ -68,6 +69,19 @@
             android:name=".VehicleCommandLogActivity"
             android:exported="false"
             android:theme="@style/Theme.WirelessStart" />
+
+        <activity
+            android:name=".AccountAccessActivity"
+            android:exported="false"
+            android:theme="@style/Theme.WirelessStart" />
+
+        <activity
+            android:name=".VehicleSlotAccessActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".CommandTestingActivity"
+            android:exported="false" />
 
         <!-- Background service to catch Watch commands even if phone screen is locked -->
         <service android:name=".WearMessageListenerService" android:exported="true">

@@ -13,6 +13,13 @@ App Features:
    - Normally Closed (NC) Setup: The stop relay acts as a continuous safety loop that allows the vehicle to start only when active.
 8. Scheduled Engine-Run (Note: Currently only configurable through Watch App and not the Phone App)
 9. Wireless STOP functionality supported by Fail-Safe Stop Relay
+10. HMAC based Authentication between firmware (nrf52/esp32) and android app BLE link.
+11. Cloud Save(Firestore):
+    - User Account Information
+    - User Vehicles
+12. Signup:
+    - Google One-Click
+    - Email with OTP (using Resend, Cloud Functions and Firestore)
 
 
 ---

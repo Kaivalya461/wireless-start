@@ -3,6 +3,12 @@ package in.kvapps.wirelessstart.data;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import javax.inject.Inject;
+import javax.inject.Singleton;
+
+import dagger.hilt.android.qualifiers.ApplicationContext;
+
+@Singleton
 public class PreferenceManager {
     private static final String PREFS_NAME = "WirelessStartPrefs";
     private static final String KEY_TELEMETRY_ENABLED = "telemetry_enabled";
@@ -17,7 +23,8 @@ public class PreferenceManager {
     private final SharedPreferences prefs;
     private final Context context;
 
-    public PreferenceManager(Context context) {
+    @Inject
+    public PreferenceManager(@ApplicationContext Context context) {
         this.context = context;
         this.prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }

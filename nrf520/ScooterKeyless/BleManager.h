@@ -11,5 +11,6 @@ void updateBleAdvertisingState();
 unsigned long getDisconnectionTime();
 void setDeviceName(String newName);
 void transmitConfigToApp();
+void updateOnDisconnect();
 
 #endif

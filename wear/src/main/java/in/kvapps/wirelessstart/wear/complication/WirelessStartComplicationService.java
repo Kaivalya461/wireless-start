@@ -15,7 +15,7 @@ import androidx.wear.watchface.complications.data.PlainComplicationText;
 import androidx.wear.watchface.complications.datasource.ComplicationRequest;
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceService;
 
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.constant.Constants;
 import in.kvapps.wirelessstart.wear.R;
 
 public class WirelessStartComplicationService extends ComplicationDataSourceService {

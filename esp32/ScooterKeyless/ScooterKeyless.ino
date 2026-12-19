@@ -1,3 +1,4 @@
+// ScooterKeyless.ino (ESP32)
 #include "Battery.h"
 #include "Relay.h"
 #include "BleManager.h"
@@ -20,8 +21,9 @@ void setup() {
     // setCalibration(1.253, 0.81);
     //                   name, startEn, stopEn, battEn, powerEn, ackEn
     // burnVehicleConfig("Bike", 1, 1, 1, 0, 1);
+    // authResetAllSlots();
 
-    Serial.println(">>> Modular Scooter Controller Initialized successfully. Firmware V4.2 (Supports Command ACK)");
+    Serial.println(">>> Modular Scooter Controller Initialized successfully. ---> (v5.2 - Separate Ble Characs)");
 }
 
 void loop() {
@@ -32,7 +34,7 @@ void loop() {
     updateStopRelayFailSafe();
 
     // 3. Scheduled Night Sleep Check (Evaluates if time synced & conditions clear)
-    checkScheduledNightSleep();
+    // checkScheduledNightSleep();
 
     // 4. Scheduled Engine Start/Kill Task Check
     checkScheduledEngineTask();

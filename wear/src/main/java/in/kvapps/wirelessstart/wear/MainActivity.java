@@ -1,7 +1,6 @@
 package in.kvapps.wirelessstart.wear;
 
 import android.app.Activity;
-import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -14,16 +13,14 @@ import android.widget.Toast;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
-import java.util.Calendar;
-
-import in.kvapps.wirelessstart.shared.Constants;
+import in.kvapps.wirelessstart.shared.constant.Constants;
 import in.kvapps.wirelessstart.wear.util.ActionUtil;
 
 public class MainActivity extends Activity {
 
     private Button btnStart, btnStop, btnOpenScheduler;
     private final Handler cooldownHandler = new Handler(Looper.getMainLooper());
-    private static final long STARTER_COOLDOWN_MS = 4000; // 4 seconds safety cooldown
+    private static final long STARTER_COOLDOWN_MS = 1000; // 1 second safety cooldown
     private static final int NOTIFICATION_PERMISSION_CODE = 101;
 
     @Override
@@ -46,7 +43,7 @@ public class MainActivity extends Activity {
     }
 
     private void handleStartAction() {
-        ActionUtil.transmitActionToPhone(this, Constants.START_PATH, "Cranking Engine...");
+        ActionUtil.transmitActionToPhone(this, Constants.START_PATH, "Cranking Engine...", null);
 
         btnStart.setEnabled(false);
         btnStart.setAlpha(0.5f);
@@ -58,7 +55,7 @@ public class MainActivity extends Activity {
     }
 
     private void handleStopAction() {
-        ActionUtil.transmitActionToPhone(this, ActionUtil.STOP_PATH, "Killing Engine...");
+        ActionUtil.transmitActionToPhone(this, ActionUtil.STOP_PATH, "Killing Engine...", null);
 
         btnStop.setEnabled(false);
         btnStop.setAlpha(0.5f);
@@ -66,7 +63,7 @@ public class MainActivity extends Activity {
         cooldownHandler.postDelayed(() -> {
             btnStop.setEnabled(true);
             btnStop.setAlpha(1.0f);
-        }, 1500);
+        }, 1000);
     }
 
     private void checkNotificationPermission() {

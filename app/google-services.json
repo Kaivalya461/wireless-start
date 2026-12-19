@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "354530702234",
+    "project_id": "move-along-454219",
+    "storage_bucket": "move-along-454219.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:354530702234:android:bcdb1a2ad056a09f694023",
+        "android_client_info": {
+          "package_name": "in.kvapps.wirelessstart"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "354530702234-dmmc0u5l4jr61sciq1kj834cmpbk2lem.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "in.kvapps.wirelessstart",
+            "certificate_hash": "14b3d9be398d83ec1bb0aac6f072ee7870ec27fa"
+          }
+        },
+        {
+          "client_id": "354530702234-cvri8bv828ar5giemb49594rp4kog5eq.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDgDSza6IILKzKLKYuUMeD-kIGf2y9jjMI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "354530702234-cvri8bv828ar5giemb49594rp4kog5eq.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

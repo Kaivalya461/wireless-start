@@ -18,7 +18,7 @@ public class RssiFilter {
         lastWidth = -1;
     }
 
-    public int filterAndSmooth(int rawRssi, int parentWidth) {
+    public int filterAndSmooth(int rawRssi, int parentWidth, int connectRssiThreshold) {
         // Filter out invalid/empty RSSI packets
         if (rawRssi >= 0 || rawRssi == -999) {
             return lastWidth != -1 ? lastWidth : 0;
@@ -43,9 +43,12 @@ public class RssiFilter {
 
         // 2. Clamping bounds
         int minRssi = -100;
-        int maxRssi = SignalState.SUPER_STRONG.getRssiLimit(); // Or your SignalState.SUPER_STRONG.getRssiLimit()
+        int maxRssi = connectRssiThreshold;
 
-        if (maxRssi <= minRssi) return 0;
+        // Safeguard to prevent division by zero or invalid ranges if threshold is misconfigured
+        if (maxRssi <= minRssi) {
+            maxRssi = SignalState.SUPER_STRONG.getRssiLimit();
+        }
 
         int clampedRssi = Math.max(minRssi, Math.min(medianRssi, maxRssi));
         float normalizedPercent = (float) (clampedRssi - minRssi) / (maxRssi - minRssi);

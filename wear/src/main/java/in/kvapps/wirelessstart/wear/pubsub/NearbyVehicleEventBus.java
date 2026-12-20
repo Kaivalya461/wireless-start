@@ -13,6 +13,7 @@ public class NearbyVehicleEventBus {
 
     public interface NearbyVehicleCallbackListener {
         void onStopPulseEffect(@NonNull ActionResultPayload payload);
+        void onConnected(@NonNull VehicleNearbyPayload payload);
         void onEnteredNearby(@NonNull VehicleNearbyPayload payload);
         void onDisconnect(@NonNull VehicleNearbyPayload payload);
     }
@@ -30,6 +31,15 @@ public class NearbyVehicleEventBus {
             NearbyVehicleCallbackListener current = listener;
             if (current != null) {
                 current.onStopPulseEffect(payload);
+            }
+        });
+    }
+
+    public static void notifyConnected(@NonNull VehicleNearbyPayload payload) {
+        mainHandler.post(() -> {
+            NearbyVehicleCallbackListener current = listener;
+            if (current != null) {
+                current.onConnected(payload);
             }
         });
     }

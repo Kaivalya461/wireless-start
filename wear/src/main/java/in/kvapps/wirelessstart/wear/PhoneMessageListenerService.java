@@ -1,8 +1,10 @@
 package in.kvapps.wirelessstart.wear;
 
+import android.app.ActivityOptions;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -30,10 +32,11 @@ import in.kvapps.wirelessstart.wear.util.CommandLogUtil;
 // Listener to consume messages sent by Phone App
 public class PhoneMessageListenerService extends WearableListenerService {
     private static final String TAG = Constants.PHONE_DATA_LAYER_TAG;
-    public static final String EXTRA_VEHICLE_NAME = "extra_vehicle_name";
+    private static final long NEARBY_MAX_AGE_MS = 70000L;
+
     public static final String EXTRA_VEHICLE_MAC = "extra_vehicle_mac";
     public static final String EXTRA_MANUAL_TRIGGER = "extra_manual_trigger";
-    public static final String EXTRA_DISCONNECT_ONLY = "extra_disconnect_only";
+    public static final String EXTRA_NEARBY_EVENT = "extra_nearby_event";
 
     @Override
     public void onMessageReceived(@NonNull MessageEvent messageEvent) {
@@ -70,8 +73,7 @@ public class PhoneMessageListenerService extends WearableListenerService {
         NearbyVehicleEventBus.notifyStopPulseEffect(payload);
 
         if (CommandSource.WATCH.equals(payload.commandSource())) {
-            // Send an event back to Phone layer with action timeTaken data, eventually inserts the CommandLog Entry.
-            // ActionStartTime must be evaluated in same device to avoid cross-device wall clock discrepancies.
+            // Evaluate commandStartTime on the watch to avoid cross-device clock skew.
             Long timeTaken = payload.commandStartTime() > 0L
                     ? Math.abs(SystemClock.elapsedRealtime() - payload.commandStartTime())
                     : null;
@@ -100,50 +102,36 @@ public class PhoneMessageListenerService extends WearableListenerService {
                 return;
             }
 
-            String vehicleName = payload.getVehicleName() != null
-                    ? payload.getVehicleName()
-                    : payload.getVehicleMac();
-
             switch (payload.getEvent()) {
                 case CONNECT:
-                    // Do Nothing
+                    // Do Nothing until READY
                     break;
-                case READY:
-                    Log.d(TAG, "Vehicle event -> READY: " + vehicleName);
+
+                case READY: {
+                    Log.d(TAG, "Vehicle event -> READY: " + payload.getVehicleMac());
+                    triggerDoubleVibrate(this);
 
                     if (!MainActivity.isMainActivityInForeground()) {
-                        // Trigger animation activity on connection
-                        Intent intent = new Intent(this, NearbyVehicleActivity.class);
-                        intent.putExtra(EXTRA_VEHICLE_MAC, payload.getVehicleMac());
-                        intent.putExtra(EXTRA_VEHICLE_NAME, vehicleName);
-                        intent.putExtra(EXTRA_MANUAL_TRIGGER, false);
-                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                        android.os.Bundle readyOptions = android.app.ActivityOptions
-                                .makeCustomAnimation(this, R.anim.no_anim, R.anim.no_anim)
-                                .toBundle();
-                        startActivity(intent, readyOptions);
+                        launchNearbyVehicleActivity(
+                                payload.getVehicleMac(),
+                                VehicleNearbyEvent.READY.name()
+                        );
                     } else {
                         Log.d(TAG, "Skipping NearbyVehicleActivity on READY because MainActivity is in foreground");
                     }
-
-                    triggerDoubleVibrate(this);
+                    NearbyVehicleEventBus.notifyConnected(payload);
                     break;
+                }
 
                 case DISCONNECT: {
-                    Log.d(TAG, "Vehicle event -> DISCONNECT: " + vehicleName);
+                    Log.d(TAG, "Vehicle event -> DISCONNECT: " + payload.getVehicleMac());
                     triggerDisconnectVibrate(this);
 
                     if (!MainActivity.isMainActivityInForeground()) {
-                        Intent disconnectIntent = new Intent(this, NearbyVehicleActivity.class);
-                        disconnectIntent.putExtra(EXTRA_VEHICLE_MAC, payload.getVehicleMac());
-                        disconnectIntent.putExtra(EXTRA_VEHICLE_NAME, vehicleName);
-                        disconnectIntent.putExtra(EXTRA_MANUAL_TRIGGER, false);
-                        disconnectIntent.putExtra(EXTRA_DISCONNECT_ONLY, true);
-                        disconnectIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                        android.os.Bundle disconnectOptions = android.app.ActivityOptions
-                                .makeCustomAnimation(this, R.anim.no_anim, R.anim.no_anim)
-                                .toBundle();
-                        startActivity(disconnectIntent, disconnectOptions);
+                        launchNearbyVehicleActivity(
+                                payload.getVehicleMac(),
+                                VehicleNearbyEvent.DISCONNECT.name()
+                        );
                     } else {
                         Log.d(TAG, "Skipping NearbyVehicleActivity on DISCONNECT because MainActivity is in foreground");
                     }
@@ -158,13 +146,27 @@ public class PhoneMessageListenerService extends WearableListenerService {
                     break;
 
                 case NEARBY_FAR_AWAY:
-                    // Added for future use; maybe real time rssi based vehicle distance indicator on watch
-                    Log.d(TAG, "Vehicle event -> " + payload.getEvent() + " (ignored for now): " + vehicleName);
+                    Log.d(TAG, "Vehicle event -> " + payload.getEvent() + " (ignored for now): " + payload.getVehicleMac());
                     break;
             }
         } catch (Exception e) {
             Log.e(TAG, "Failed to parse VehicleNearbyPayload", e);
         }
+    }
+
+    private void launchNearbyVehicleActivity(
+            @NonNull String vehicleMac,
+            @NonNull String nearbyEventName
+    ) {
+        Intent intent = new Intent(this, NearbyVehicleActivity.class);
+        intent.putExtra(EXTRA_VEHICLE_MAC, vehicleMac);
+        intent.putExtra(EXTRA_MANUAL_TRIGGER, false);
+        intent.putExtra(EXTRA_NEARBY_EVENT, nearbyEventName);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Bundle options = ActivityOptions
+                .makeCustomAnimation(this, R.anim.no_anim, R.anim.no_anim)
+                .toBundle();
+        startActivity(intent, options);
     }
 
     @Override
@@ -175,14 +177,7 @@ public class PhoneMessageListenerService extends WearableListenerService {
     }
 
     private void triggerDoubleVibrate(Context context) {
-        Vibrator vibrator;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            VibratorManager vibratorManager = (VibratorManager) context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-            vibrator = vibratorManager != null ? vibratorManager.getDefaultVibrator() : null;
-        } else {
-            vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
-        }
-
+        Vibrator vibrator = getVibrator(context);
         if (vibrator != null && vibrator.hasVibrator()) {
             long[] timings = {0, 80, 80, 80};
             int[] amplitudes = {0, 255, 0, 255};
@@ -212,42 +207,51 @@ public class PhoneMessageListenerService extends WearableListenerService {
         }
     }
 
-    private void handleEnteredExitedVehicleNearbyMessage(VehicleNearbyPayload nearbyVehicle) {
-        try {
-//            if (nearbyVehicle != null) {
-//                Log.d(TAG, "NearbyVehicle details -> "
-//                        + ", vehicleName=" + nearbyVehicle.getVehicleName()
-//                        + ", rssi=" + nearbyVehicle.getRssi()
-//                        + ", event=" + nearbyVehicle.getEvent());
-//            } else {
-//                Log.w(TAG, "Parsed nearbyVehicle is null");
-//            }
+    private static Vibrator getVibrator(Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            VibratorManager vibratorManager =
+                    (VibratorManager) context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            return vibratorManager != null ? vibratorManager.getDefaultVibrator() : null;
+        }
+        return (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+    }
 
-            // Check if payload is valid, connected,
-            // If enteredNearby event and received within the last 70 seconds -> Start the NearbyVehiclePulse Animation
-            // else if exitedNearby event -> Notify to stop the NearbyVehiclePulse Animation
-            // Extended to 70secs, for some reason the watch and phone wall clocks are more than 10sec apart
-            if (nearbyVehicle != null && nearbyVehicle.isConnected()) {
+    private void handleEnteredExitedVehicleNearbyMessage(
+            @NonNull VehicleNearbyPayload nearbyVehicle
+    ) {
+        try {
+            if (VehicleNearbyEvent.EXITED_NEARBY.equals(nearbyVehicle.getEvent())) {
+                // Requirement 4: Nearby Vehicle Exited -> nothing happens.
+                Log.d(TAG, "Nearby Vehicle EXITED_NEARBY ignored per workflow.");
+                return;
+            }
+
+            if (nearbyVehicle.isConnected()) {
                 long currentTime = System.currentTimeMillis();
                 long ageMs = currentTime - nearbyVehicle.getTimestamp();
-                if (VehicleNearbyEvent.ENTERED_NEARBY.equals(nearbyVehicle.getEvent()) && (ageMs <= 70000L)) {
-                    Log.d(TAG, "Nearby Vehicle: " + nearbyVehicle.getVehicleName()
+                if (VehicleNearbyEvent.ENTERED_NEARBY.equals(nearbyVehicle.getEvent())
+                        && ageMs <= NEARBY_MAX_AGE_MS) {
+                    Log.d(TAG, "Nearby Vehicle ENTERED_NEARBY: " + nearbyVehicle.getVehicleMac()
                             + " (RSSI: " + nearbyVehicle.getRssi() + ", ageMs: " + ageMs + ")");
-                    // Trigger animation activity on connection
 
-                    // Trigger entered nearby effect -> Change Pulsing Glow to Electric Blue using EventBus.notifyEnteredNearby
+                    if (!MainActivity.isMainActivityInForeground()) {
+                        launchNearbyVehicleActivity(
+                                nearbyVehicle.getVehicleMac(),
+                                VehicleNearbyEvent.ENTERED_NEARBY.name()
+                        );
+                    } else {
+                        Log.d(TAG, "Skipping NearbyVehicleActivity on ENTERED_NEARBY because MainActivity is in foreground");
+                    }
+
                     NearbyVehicleEventBus.notifyEnteredNearby(nearbyVehicle);
-                } else if (VehicleNearbyEvent.EXITED_NEARBY.equals(nearbyVehicle.getEvent())) {
-                    Log.d(TAG, "Nearby Vehicle: enteredNearby is false (ageMs: " + ageMs + ")");
-//                NearbyVehicleEventBus.notifyStopPulseEffect();
                 } else {
                     Log.d(TAG, "Vehicle nearby event ignored: stale timestamp (ageMs: " + ageMs + ")");
                 }
             } else {
-                Log.d(TAG, "Vehicle nearby event ignored: either null or disconnected.");
+                Log.d(TAG, "Vehicle nearby event ignored: disconnected.");
             }
         } catch (Exception e) {
-            Log.e(TAG, "Failed to parse vehicle nearby payload", e);
+            Log.e(TAG, "Failed to handle entered/exited vehicle nearby payload", e);
         }
     }
 }

@@ -200,6 +200,7 @@ public class MainActivity extends ComponentActivity {
                 public void onBindViewHolder(@NonNull RecyclerView.ViewHolder paneHolder, int panePosition) {
                     if (panePosition == PANE_VEHICLE) {
                         TextView tvVehicleName = paneHolder.itemView.findViewById(R.id.tv_vehicle_name);
+                        ImageView ivVehicleSilhouette = paneHolder.itemView.findViewById(R.id.iv_vehicle_silhouette);
                         View statusIndicator = paneHolder.itemView.findViewById(R.id.status_indicator);
                         TextView txtStatus = paneHolder.itemView.findViewById(R.id.txt_status);
 
@@ -210,6 +211,10 @@ public class MainActivity extends ComponentActivity {
                         statusIndicator.setBackgroundResource(
                                 item.isConnected ? R.drawable.indicator_online : R.drawable.indicator_offline
                         );
+
+                        if (ivVehicleSilhouette != null) {
+                            ivVehicleSilhouette.setOnClickListener(v -> viewModel.handleFlipFlopAction(item.vehicleMac));
+                        }
                     } else {
                         Button btnStart = paneHolder.itemView.findViewById(R.id.btn_wear_start);
                         Button btnStop = paneHolder.itemView.findViewById(R.id.btn_wear_stop);
@@ -220,7 +225,6 @@ public class MainActivity extends ComponentActivity {
                         btnOpenScheduler.setOnClickListener(v -> {
                             Intent schedulerIntent = new Intent(MainActivity.this, WearScheduleActivity.class);
                             schedulerIntent.putExtra(PhoneMessageListenerService.EXTRA_VEHICLE_MAC, item.vehicleMac);
-                            schedulerIntent.putExtra(PhoneMessageListenerService.EXTRA_VEHICLE_NAME, item.vehicleName);
                             startActivity(schedulerIntent);
                         });
 

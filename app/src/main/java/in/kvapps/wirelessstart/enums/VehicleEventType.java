@@ -12,5 +12,6 @@ public enum VehicleEventType {
     POWER_RELAY_STATE_EVENT,
     VEHICLE_ENABLED,
     VEHICLE_DISABLED,
+    VEHICLE_ADDED,
     VEHICLE_DELETED
 }

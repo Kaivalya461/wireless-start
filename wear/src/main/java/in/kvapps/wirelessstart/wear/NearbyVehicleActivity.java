@@ -7,12 +7,13 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.view.MotionEvent;
-import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import in.kvapps.wirelessstart.shared.constant.Constants;
+import in.kvapps.wirelessstart.shared.constant.VehicleSettingConstants;
+import in.kvapps.wirelessstart.shared.enums.VehicleNearbyEvent;
 import in.kvapps.wirelessstart.shared.model.ActionResultPayload;
 import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
 import in.kvapps.wirelessstart.wear.pubsub.NearbyVehicleEventBus;
@@ -21,10 +22,17 @@ import in.kvapps.wirelessstart.wear.util.PulsingGlowView;
 
 public class NearbyVehicleActivity extends Activity {
 
-    private static final long AUTO_FINISH_TIMEOUT_MS = 10000L;
-    private static final long DISCONNECT_TIMEOUT_MS = 5000L;
+    private static final long EVENT_DISPLAY_DURATION_MS = 4000L;
+    private static final long MANUAL_ACTION_TIMEOUT_MS = 5200L;
     private static final long PRE_ANIMATION_START_DELAY_MS = 220L;
     private static final long POST_FADE_FINISH_DELAY_MS = 110L;
+    private static final long TIMEOUT_COLOR_DELAY_MS = 4200L;
+
+    private enum PendingPulseMode {
+        INITIAL,
+        NEARBY,
+        DISCONNECT
+    }
 
     @Nullable
     private PulsingGlowView pulsingGlowView;
@@ -35,9 +43,13 @@ public class NearbyVehicleActivity extends Activity {
     private Runnable startPulseRunnable;
     @Nullable
     private Runnable finishAfterFadeRunnable;
+    @Nullable
+    private Runnable timeoutColorRunnable;
 
     private boolean isFinished = false;
     private boolean isEnteredNearby = false;
+    @NonNull
+    private PendingPulseMode pendingPulseMode = PendingPulseMode.INITIAL;
     @NonNull
     private String vehicleName = "";
     @NonNull
@@ -50,6 +62,11 @@ public class NearbyVehicleActivity extends Activity {
                 @Override
                 public void onStopPulseEffect(@NonNull ActionResultPayload payload) {
                     handleActionResponse(payload);
+                }
+
+                @Override
+                public void onConnected(@NonNull VehicleNearbyPayload payload) {
+                    handleConnected(payload);
                 }
 
                 @Override
@@ -75,7 +92,6 @@ public class NearbyVehicleActivity extends Activity {
 
         Intent intent = getIntent();
         applyIntent(intent);
-        scheduleAutoFinish(resolveTimeoutMs(intent));
     }
 
     @Override
@@ -85,17 +101,15 @@ public class NearbyVehicleActivity extends Activity {
             return;
         }
         cancelPendingCallbacks();
-        setKeepScreenOn(false);
         setIntent(intent);
         isFinished = false;
         isEnteredNearby = false;
 
-        if (pulsingGlowView != null && pulsingGlowView.getGlowState() == PulsingGlowView.GlowState.IDLE) {
+        if (pulsingGlowView != null) {
             pulsingGlowView.resetForNewIntent();
         }
 
         applyIntent(intent);
-        scheduleAutoFinish(resolveTimeoutMs(intent));
     }
 
     @Override
@@ -121,52 +135,64 @@ public class NearbyVehicleActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
         NearbyVehicleEventBus.setListener(null);
         cancelPendingCallbacks();
-        setKeepScreenOn(false);
         finishRunnable = null;
         mainHandler.removeCallbacksAndMessages(null);
+        super.onDestroy();
     }
 
     // --- Intent & State Setup ---
 
     private void applyIntent(@Nullable Intent intent) {
-        vehicleName = extractTrimmedOrEmpty(intent, PhoneMessageListenerService.EXTRA_VEHICLE_NAME);
+        cancelPendingCallbacks();
+        isFinished = false;
+
         currentVehicleMac = extractTrimmedOrNull(intent, PhoneMessageListenerService.EXTRA_VEHICLE_MAC);
+        vehicleName = getVehicleNameForAnimation(currentVehicleMac);
+        vehicleName = getVehicleNameForAnimation(currentVehicleMac);
         commandLabel = "";
-        boolean disconnectOnly = isDisconnectOnly(intent);
 
         if (pulsingGlowView != null) {
             pulsingGlowView.setPerimeterText(vehicleName);
             pulsingGlowView.setCommandPerimeterText(commandLabel);
         }
 
-        if (disconnectOnly) {
+        String nearbyEventName = extractTrimmedOrEmpty(intent, PhoneMessageListenerService.EXTRA_NEARBY_EVENT);
+        boolean manualTrigger = isManualTrigger(intent);
+
+        if (VehicleNearbyEvent.DISCONNECT.name().equals(nearbyEventName)) {
             isEnteredNearby = false;
-            setKeepScreenOn(false);
-            if (pulsingGlowView != null) {
-                pulsingGlowView.setDisconnectColors();
-            }
+            pendingPulseMode = PendingPulseMode.DISCONNECT;
+            scheduleStartPulse();
+            scheduleAutoFinish(EVENT_DISPLAY_DURATION_MS, /* applyTimeoutColor= */ false);
             return;
         }
 
-        setKeepScreenOn(true);
+        if (VehicleNearbyEvent.ENTERED_NEARBY.name().equals(nearbyEventName)) {
+            isEnteredNearby = true;
+            pendingPulseMode = PendingPulseMode.NEARBY;
+            scheduleStartPulse();
+            scheduleAutoFinish(EVENT_DISPLAY_DURATION_MS, /* applyTimeoutColor= */ false);
+            return;
+        }
 
-        if (isManualTrigger(intent)) {
+        if (VehicleNearbyEvent.READY.name().equals(nearbyEventName)) {
+            isEnteredNearby = false;
+            pendingPulseMode = PendingPulseMode.INITIAL;
+            scheduleStartPulse();
+            scheduleAutoFinish(EVENT_DISPLAY_DURATION_MS, /* applyTimeoutColor= */ false);
+            return;
+        }
+
+        // Trigger 1: Double tap on Watch 7 home button (manual trigger -> transmits action to phone)
+        if (manualTrigger) {
             ActionUtil.transmitActionToPhone(this, Constants.FLIP_FLOP_PATH, "", currentVehicleMac);
         }
 
-        if (pulsingGlowView != null && pulsingGlowView.getGlowState() == PulsingGlowView.GlowState.SUCCESS_HOLD) {
-            pulsingGlowView.startPulsing();
-        } else {
-            scheduleStartPulse();
-        }
-    }
-
-    private boolean isDisconnectOnly(@Nullable Intent intent) {
-        return intent != null
-                && intent.getBooleanExtra(PhoneMessageListenerService.EXTRA_DISCONNECT_ONLY, false);
+        pendingPulseMode = PendingPulseMode.INITIAL;
+        scheduleStartPulse();
+        scheduleAutoFinish(MANUAL_ACTION_TIMEOUT_MS, /* applyTimeoutColor= */ true);
     }
 
     private boolean isManualTrigger(@Nullable Intent intent) {
@@ -197,16 +223,26 @@ public class NearbyVehicleActivity extends Activity {
         finishWithFadeOut(resolveActionSuccess(payload.status()));
     }
 
+    private void handleConnected(@NonNull VehicleNearbyPayload payload) {
+        if (isFinished) {
+            return;
+        }
+        isEnteredNearby = false;
+        pendingPulseMode = PendingPulseMode.INITIAL;
+        updateVehicleNameIfPresent(payload.getVehicleMac());
+        scheduleStartPulse();
+        scheduleAutoFinish(EVENT_DISPLAY_DURATION_MS, /* applyTimeoutColor= */ false);
+    }
+
     private void handleEnteredNearby(@NonNull VehicleNearbyPayload payload) {
         if (isFinished) {
             return;
         }
         isEnteredNearby = true;
-        setKeepScreenOn(true);
-        if (pulsingGlowView != null) {
-            pulsingGlowView.setNearbyColors();
-        }
-        scheduleAutoFinish(AUTO_FINISH_TIMEOUT_MS);
+        pendingPulseMode = PendingPulseMode.NEARBY;
+        updateVehicleNameIfPresent(payload.getVehicleMac());
+        scheduleStartPulse();
+        scheduleAutoFinish(EVENT_DISPLAY_DURATION_MS, /* applyTimeoutColor= */ false);
     }
 
     private void handleDisconnected(@NonNull VehicleNearbyPayload payload) {
@@ -214,26 +250,44 @@ public class NearbyVehicleActivity extends Activity {
             return;
         }
         isEnteredNearby = false;
-        if (pulsingGlowView != null) {
-            pulsingGlowView.setDisconnectColors();
+        pendingPulseMode = PendingPulseMode.DISCONNECT;
+        updateVehicleNameIfPresent(payload.getVehicleMac());
+        scheduleStartPulse();
+        scheduleAutoFinish(EVENT_DISPLAY_DURATION_MS, /* applyTimeoutColor= */ false);
+    }
+
+    private void updateVehicleNameIfPresent(@Nullable String candidateMac) {
+        if (!TextUtils.isEmpty(candidateMac) && !candidateMac.trim().isEmpty()) {
+            var candidateName = getVehicleNameForAnimation(candidateMac);
+            vehicleName = candidateName.trim();
+            if (pulsingGlowView != null) {
+                pulsingGlowView.setPerimeterText(vehicleName);
+            }
         }
-        scheduleAutoFinish(DISCONNECT_TIMEOUT_MS);
     }
 
     // --- Finish & Timer Helpers ---
-
-    private long resolveTimeoutMs(@Nullable Intent intent) {
-        return isDisconnectOnly(intent) ? DISCONNECT_TIMEOUT_MS : AUTO_FINISH_TIMEOUT_MS;
-    }
 
     private void scheduleStartPulse() {
         cancelStartPulse();
         if (pulsingGlowView == null) {
             return;
         }
+        final PendingPulseMode modeToStart = pendingPulseMode;
         startPulseRunnable = () -> {
             if (!isFinishing() && !isDestroyed() && !isFinished && pulsingGlowView != null) {
-                pulsingGlowView.startPulsing();
+                switch (modeToStart) {
+                    case DISCONNECT:
+                        pulsingGlowView.setDisconnectColors();
+                        break;
+                    case NEARBY:
+                        pulsingGlowView.setNearbyColors();
+                        break;
+                    case INITIAL:
+                    default:
+                        pulsingGlowView.startPulsing();
+                        break;
+                }
             }
         };
         mainHandler.postDelayed(startPulseRunnable, PRE_ANIMATION_START_DELAY_MS);
@@ -246,14 +300,27 @@ public class NearbyVehicleActivity extends Activity {
         }
     }
 
-    private void scheduleAutoFinish(long timeoutMs) {
+    private void scheduleAutoFinish(long timeoutMs, boolean applyTimeoutColor) {
         cancelAutoFinish();
+        if (applyTimeoutColor && pulsingGlowView != null && timeoutMs > TIMEOUT_COLOR_DELAY_MS) {
+            timeoutColorRunnable = () -> {
+                timeoutColorRunnable = null;
+                if (!isFinishing() && !isDestroyed() && !isFinished && pulsingGlowView != null) {
+                    pulsingGlowView.applyTimeoutColors();
+                }
+            };
+            mainHandler.postDelayed(timeoutColorRunnable, TIMEOUT_COLOR_DELAY_MS);
+        }
         if (finishRunnable != null) {
             mainHandler.postDelayed(finishRunnable, timeoutMs);
         }
     }
 
     private void cancelAutoFinish() {
+        if (timeoutColorRunnable != null) {
+            mainHandler.removeCallbacks(timeoutColorRunnable);
+            timeoutColorRunnable = null;
+        }
         if (finishRunnable != null) {
             mainHandler.removeCallbacks(finishRunnable);
         }
@@ -280,13 +347,12 @@ public class NearbyVehicleActivity extends Activity {
         cancelStartPulse();
         cancelAutoFinish();
         cancelFinishAfterFade();
-        setKeepScreenOn(false);
 
         if (pulsingGlowView != null) {
             pulsingGlowView.startFadeOut(
                     isSuccess,
                     () -> {
-                        if (isFinishing() || isDestroyed()) {
+                        if (isFinishing() || isDestroyed() || !isFinished) {
                             return;
                         }
                         finishAfterFadeRunnable = () -> {
@@ -349,13 +415,14 @@ public class NearbyVehicleActivity extends Activity {
         return value != null ? value : "";
     }
 
-    // This ensures that the watch doesn't go into AmbientMode while the PulsingGlow Animation is running.
-    // Else the FadeOut animation never happens; and showing the OS level activity switch animation (slide-right)
-    private void setKeepScreenOn(boolean keepOn) {
-        if (keepOn) {
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        } else {
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    // For animation, keeping empty string instead of Vehicle001 (Default Name)
+    private String getVehicleNameForAnimation(@Nullable String vehicleMac) {
+        if (vehicleMac == null) {
+            return "";
         }
+
+        var vehicleNameFromPrefs = WearVehicleConnectionManager.getInstance(this)
+                .getStoredVehicleName(vehicleMac);
+        return vehicleNameFromPrefs.equals(VehicleSettingConstants.DEFAULT_VEHICLE_NAME) ? "" : vehicleNameFromPrefs;
     }
 }

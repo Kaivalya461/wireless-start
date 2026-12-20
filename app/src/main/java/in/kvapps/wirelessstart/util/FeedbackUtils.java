@@ -106,7 +106,7 @@ public class FeedbackUtils {
 
         if (BuildConfig.DEBUG) {
             Log.i(TAG, "sendVehicleNearbyToWatch triggered, vehicleName: "
-                    + payloadObj.getVehicleName() + ", Rssi: " + payloadObj.getRssi());
+                    + payloadObj.getVehicleMac() + ", Rssi: " + payloadObj.getRssi());
         }
 
         byte[] payload = GSON.toJson(payloadObj).getBytes(StandardCharsets.UTF_8);

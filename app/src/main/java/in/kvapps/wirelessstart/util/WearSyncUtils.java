@@ -33,11 +33,29 @@ public class WearSyncUtils {
     }
 
     public static void syncVehicleConnectionState(Context context,
-                                                  @NonNull String vehicleMac,
-                                                  boolean isConnected,
-                                                  String statusText,
-                                                  @NonNull String vehicleName,
-                                                  boolean isActive) {
+                                        @NonNull String vehicleMac,
+                                        boolean isConnected,
+                                        String statusText) {
+        String path = buildVehicleConnectionPath(vehicleMac);
+        PutDataMapRequest dataMap = PutDataMapRequest.create(path);
+
+        dataMap.getDataMap().putString("vehicle_mac", vehicleMac);
+        dataMap.getDataMap().putBoolean("is_connected", isConnected);
+        dataMap.getDataMap().putString("status_text", statusText);
+        dataMap.getDataMap().putLong("timestamp", System.currentTimeMillis());
+
+        PutDataRequest request = dataMap.asPutDataRequest();
+        request.setUrgent();
+
+        Wearable.getDataClient(context).putDataItem(request);
+    }
+
+    public static void syncVehicleState(Context context,
+                                        @NonNull String vehicleMac,
+                                        boolean isConnected,
+                                        String statusText,
+                                        @NonNull String vehicleName,
+                                        boolean isActive) {
         String resolvedVehicleName = !vehicleName.trim().isEmpty()
                 ? vehicleName.trim()
                 : VehicleSettingConstants.DEFAULT_VEHICLE_NAME;

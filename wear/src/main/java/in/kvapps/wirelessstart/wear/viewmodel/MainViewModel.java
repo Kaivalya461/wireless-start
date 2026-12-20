@@ -64,6 +64,10 @@ public class MainViewModel extends AndroidViewModel {
         cooldownHandler.postDelayed(() -> setCoolingDown(stopCoolingDownKeys, safeKey, false), 1000);
     }
 
+    public void handleFlipFlopAction(@NonNull String vehicleMac) {
+        ActionUtil.transmitActionToPhone(getApplication(), Constants.FLIP_FLOP_PATH, "", vehicleMac);
+    }
+
     @NonNull
     private String normalizeKey(@Nullable String vehicleMac) {
         return (vehicleMac != null && !vehicleMac.trim().isEmpty()) ? vehicleMac.trim() : "default";

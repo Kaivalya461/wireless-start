@@ -6,12 +6,14 @@ import android.content.SharedPreferences;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester;
 
 import com.google.android.gms.wearable.DataEvent;
 import com.google.android.gms.wearable.DataEventBuffer;
+import com.google.android.gms.wearable.DataMap;
 import com.google.android.gms.wearable.DataMapItem;
 
 import org.json.JSONException;
@@ -20,8 +22,10 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 
 import in.kvapps.wirelessstart.shared.constant.Constants;
+import in.kvapps.wirelessstart.shared.constant.VehicleSettingConstants;
 import in.kvapps.wirelessstart.wear.complication.WirelessStartComplicationService;
 
 public class WearVehicleConnectionManager {
@@ -74,7 +78,7 @@ public class WearVehicleConnectionManager {
         String initialVehiclesJson = prefs.getString(KEY_VEHICLES_MAP_JSON, "{}");
         isConnectedLiveData.setValue(prefs.getBoolean(KEY_IS_CONNECTED, false));
         statusTextLiveData.setValue(prefs.getString(KEY_STATUS_TEXT, "OFFLINE"));
-        vehicleNameLiveData.setValue(prefs.getString(KEY_VEHICLE_NAME, "DefaultVehicle"));
+        vehicleNameLiveData.setValue(prefs.getString(KEY_VEHICLE_NAME, VehicleSettingConstants.DEFAULT_VEHICLE_NAME));
         vehiclesMapJsonLiveData.setValue(initialVehiclesJson);
         activeVehiclesLiveData.setValue(parseActiveVehiclesList(initialVehiclesJson));
     }
@@ -127,7 +131,7 @@ public class WearVehicleConnectionManager {
                             continue;
                         }
                         String vMac = obj.optString("vehicle_mac", obj.optString("vehicle_mac", key));
-                        String vName = obj.optString("vehicle_name", "DefaultVehicle");
+                        String vName = obj.optString("vehicle_name", VehicleSettingConstants.DEFAULT_VEHICLE_NAME);
                         boolean connected = obj.optBoolean("is_connected", false);
                         String status = obj.optString("status_text", connected ? "CONNECTED" : "OFFLINE");
                         long updated = obj.optLong("updated_at", 0L);
@@ -141,13 +145,13 @@ public class WearVehicleConnectionManager {
 
         if (activeResult.isEmpty()) {
             boolean fallbackConn = prefs.getBoolean(KEY_IS_CONNECTED, false);
-            String fallbackName = prefs.getString(KEY_VEHICLE_NAME, "DefaultVehicle");
+            String fallbackName = prefs.getString(KEY_VEHICLE_NAME, VehicleSettingConstants.DEFAULT_VEHICLE_NAME);
             String fallbackStatus = prefs.getString(KEY_STATUS_TEXT, "OFFLINE");
             activeResult.add(new WearVehicleItem(
-                    "default",
-                    fallbackName != null ? fallbackName : "DefaultVehicle",
+                    "defaultMac",
+                    fallbackName,
                     fallbackConn,
-                    fallbackStatus != null ? fallbackStatus : "OFFLINE",
+                    fallbackStatus,
                     true,
                     0L
             ));
@@ -158,71 +162,161 @@ public class WearVehicleConnectionManager {
 
     public void handleDataEvents(@NonNull DataEventBuffer dataEvents) {
         boolean updatedAnyVehicle = false;
+        String existingJson = prefs.getString(KEY_VEHICLES_MAP_JSON, "{}");
+        JSONObject vehiclesMap;
+
+        try {
+            vehiclesMap = new JSONObject(existingJson);
+        } catch (JSONException e) {
+            Log.e(TAG, "Failed to parse existing vehicles_map_json, starting fresh", e);
+            vehiclesMap = new JSONObject();
+        }
+
+        String lastMac = null;
+        boolean lastConnected = false;
+        String lastStatus = null;
+        String lastName = null;
 
         for (DataEvent event : dataEvents) {
-            if (event.getType() == DataEvent.TYPE_CHANGED) {
-                String path = event.getDataItem().getUri().getPath();
-                String prefix = Constants.TARGET_DEVICE_CONNECTION_STATUS + "/";
-                if (path != null && path.startsWith(prefix)) {
-                    DataMapItem dataMapItem = DataMapItem.fromDataItem(event.getDataItem());
-                    String fallbackMac = path.substring(prefix.length());
-                    String vehicleMac = dataMapItem.getDataMap().getString("vehicle_mac");
-                    boolean isConnected = dataMapItem.getDataMap().getBoolean("is_connected");
-                    String statusText = dataMapItem.getDataMap().getString("status_text");
-                    String vehicleName = dataMapItem.getDataMap().getString("vehicle_name");
-                    boolean isActive = dataMapItem.getDataMap().getBoolean("is_active", true);
+            if (event.getType() != DataEvent.TYPE_CHANGED) {
+                continue;
+            }
+            String path = event.getDataItem().getUri().getPath();
+            String prefix = Constants.TARGET_DEVICE_CONNECTION_STATUS + "/";
+            if (path == null || !path.startsWith(prefix)) {
+                continue;
+            }
 
-                    String resolvedMac = !vehicleMac.trim().isEmpty()
-                            ? vehicleMac.trim()
-                            : fallbackMac;
-                    String resolvedName = (vehicleName != null && !vehicleName.trim().isEmpty())
-                            ? vehicleName.trim()
-                            : "DefaultVehicle";
-                    String resolvedStatus = (statusText != null && !statusText.trim().isEmpty())
-                            ? statusText.trim()
-                            : (isConnected ? "CONNECTED" : "OFFLINE");
+            DataMap dataMap = DataMapItem.fromDataItem(event.getDataItem()).getDataMap();
+            String fallbackMac = path.substring(prefix.length());
+            String rawMac = dataMap.getString("vehicle_mac");
+            String macKey = normalizeMacKey(rawMac, fallbackMac);
+            String displayMac = (rawMac != null && !rawMac.trim().isEmpty()) ? rawMac.trim() : macKey;
 
-                    // Save state locally on the watch
-                    String existingJson = prefs.getString(KEY_VEHICLES_MAP_JSON, "{}");
-                    try {
-                        JSONObject vehiclesMap = new JSONObject(existingJson);
-                        JSONObject entry = new JSONObject();
-                        entry.put("vehicle_mac", resolvedMac);
-                        entry.put("vehicle_name", resolvedName);
-                        entry.put("is_connected", isConnected);
-                        entry.put("status_text", resolvedStatus);
-                        entry.put("is_active", isActive);
-                        entry.put("updated_at", System.currentTimeMillis());
-                        vehiclesMap.put(resolvedMac, entry);
+            JSONObject prev = vehiclesMap.optJSONObject(macKey);
 
-                        String updatedJson = vehiclesMap.toString();
-                        prefs.edit()
-                                .putString(KEY_VEHICLES_MAP_JSON, updatedJson)
-                                .putString(KEY_LAST_ACTIVE_VEHICLE_MAC, resolvedMac)
-                                .putBoolean(KEY_IS_CONNECTED, isConnected)
-                                .putString(KEY_STATUS_TEXT, resolvedStatus)
-                                .putString(KEY_VEHICLE_NAME, resolvedName)
-                                .apply();
+            boolean prevConnected = prev != null && prev.optBoolean("is_connected", false);
+            boolean isConnected = dataMap.containsKey("is_connected")
+                    ? dataMap.getBoolean("is_connected")
+                    : prevConnected;
 
-                        isConnectedLiveData.postValue(isConnected);
-                        statusTextLiveData.postValue(resolvedStatus);
-                        vehicleNameLiveData.postValue(resolvedName);
-                        vehiclesMapJsonLiveData.postValue(updatedJson);
-                        activeVehiclesLiveData.postValue(parseActiveVehiclesList(updatedJson));
-                        updatedAnyVehicle = true;
-                    } catch (JSONException e) {
-                        Log.e(TAG, "Failed to update vehicles_map_json for mac=" + resolvedMac, e);
-                    }
-                }
+            String prevName = prev != null ? prev.optString("vehicle_name", "").trim() : "";
+            String incomingName = dataMap.containsKey("vehicle_name") ? dataMap.getString("vehicle_name") : null;
+            String resolvedName;
+            if (incomingName != null && !incomingName.trim().isEmpty()) {
+                resolvedName = incomingName.trim();
+            } else if (!prevName.isEmpty()) {
+                resolvedName = prevName;
+            } else {
+                resolvedName = VehicleSettingConstants.DEFAULT_VEHICLE_NAME;
+            }
+
+            String prevStatus = prev != null ? prev.optString("status_text", "").trim() : "";
+            String incomingStatus = dataMap.containsKey("status_text") ? dataMap.getString("status_text") : null;
+            String resolvedStatus;
+            if (incomingStatus != null && !incomingStatus.trim().isEmpty()) {
+                resolvedStatus = incomingStatus.trim();
+            } else if (dataMap.containsKey("is_connected")) {
+                resolvedStatus = isConnected ? "CONNECTED" : "OFFLINE";
+            } else if (!prevStatus.isEmpty()) {
+                resolvedStatus = prevStatus;
+            } else {
+                resolvedStatus = isConnected ? "CONNECTED" : "OFFLINE";
+            }
+
+            boolean prevActive = prev == null || prev.optBoolean("is_active", true);
+            boolean isActive = dataMap.containsKey("is_active")
+                    ? dataMap.getBoolean("is_active")
+                    : prevActive;
+
+            try {
+                JSONObject entry = new JSONObject();
+                entry.put("vehicle_mac", displayMac);
+                entry.put("vehicle_name", resolvedName);
+                entry.put("is_connected", isConnected);
+                entry.put("status_text", resolvedStatus);
+                entry.put("is_active", isActive);
+                entry.put("updated_at", System.currentTimeMillis());
+                vehiclesMap.put(macKey, entry);
+
+                lastMac = macKey;
+                lastConnected = isConnected;
+                lastStatus = resolvedStatus;
+                lastName = resolvedName;
+                updatedAnyVehicle = true;
+            } catch (JSONException e) {
+                Log.e(TAG, "Failed to update vehicles_map_json for mac=" + macKey, e);
             }
         }
 
         if (updatedAnyVehicle) {
-            // Force update the watch complication using requestUpdateAll()
+            String updatedJson = vehiclesMap.toString();
+            SharedPreferences.Editor editor = prefs.edit()
+                    .putString(KEY_VEHICLES_MAP_JSON, updatedJson);
+
+            if (lastMac != null) {
+                editor.putString(KEY_LAST_ACTIVE_VEHICLE_MAC, lastMac)
+                        .putBoolean(KEY_IS_CONNECTED, lastConnected)
+                        .putString(KEY_STATUS_TEXT, lastStatus)
+                        .putString(KEY_VEHICLE_NAME, lastName);
+                isConnectedLiveData.postValue(lastConnected);
+                statusTextLiveData.postValue(lastStatus);
+                vehicleNameLiveData.postValue(lastName);
+            }
+            editor.apply();
+
+            vehiclesMapJsonLiveData.postValue(updatedJson);
+            activeVehiclesLiveData.postValue(parseActiveVehiclesList(updatedJson));
+
             ComplicationDataSourceUpdateRequester.create(
                     appContext,
                     new ComponentName(appContext, WirelessStartComplicationService.class)
             ).requestUpdateAll();
         }
+    }
+
+    @NonNull
+    public String getStoredVehicleName(@Nullable String vehicleMac) {
+        String normalizedTargetMac = vehicleMac != null ? vehicleMac.trim() : "";
+        String vehiclesJson = prefs.getString(KEY_VEHICLES_MAP_JSON, "{}");
+
+        if (!vehiclesJson.trim().isEmpty()) {
+            try {
+                JSONObject map = new JSONObject(vehiclesJson);
+                if (!normalizedTargetMac.isEmpty()) {
+                    JSONObject exact = map.optJSONObject(normalizedTargetMac);
+                    if (exact != null) {
+                        String exactName = exact.optString("vehicle_name", "").trim();
+                        if (!exactName.isEmpty()) {
+                            return exactName;
+                        }
+                    }
+                }
+
+                String lastMac = prefs.getString(KEY_LAST_ACTIVE_VEHICLE_MAC, "");
+                if (!lastMac.trim().isEmpty()) {
+                    JSONObject lastObj = map.optJSONObject(lastMac.trim());
+                    if (lastObj != null) {
+                        String lastName = lastObj.optString("vehicle_name", "").trim();
+                        if (!lastName.isEmpty()) {
+                            return lastName;
+                        }
+                    }
+                }
+            } catch (JSONException e) {
+                Log.e(TAG, "Failed to read vehicle name from vehicles_map_json", e);
+            }
+        }
+
+        String fallbackName = prefs.getString(KEY_VEHICLE_NAME, VehicleSettingConstants.DEFAULT_VEHICLE_NAME);
+        return !fallbackName.trim().isEmpty()
+                ? fallbackName.trim()
+                : VehicleSettingConstants.DEFAULT_VEHICLE_NAME;
+    }
+
+    @NonNull
+    private static String normalizeMacKey(@Nullable String rawMac, @NonNull String fallback) {
+        String candidate = (rawMac != null && !rawMac.trim().isEmpty()) ? rawMac.trim() : fallback.trim();
+        return candidate.isEmpty() ? "defaultMac" : candidate.toUpperCase(Locale.US);
     }
 }

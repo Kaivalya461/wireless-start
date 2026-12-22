@@ -27,7 +27,8 @@ public class CommandLogAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     private static final int VIEW_TYPE_ITEM = 1;
 
     private final List<Object> displayItems = new ArrayList<>();
-    private final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
+    // 12-hour clock with AM/PM ("hh" = 01-12, "a" = AM/PM)
+    private final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd hh:mm:ss a", Locale.getDefault());
     private final SimpleDateFormat dayHeaderFormat = new SimpleDateFormat("MMMM dd, yyyy", Locale.getDefault());
     private final SimpleDateFormat dateKeyFormat = new SimpleDateFormat("yyyyMMdd", Locale.getDefault());
 
@@ -140,6 +141,7 @@ public class CommandLogAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             Context context = logHolder.itemView.getContext();
 
             logHolder.txtCommand.setText(command);
+            // Uses the 12-hour dateFormat pattern
             logHolder.txtTimestamp.setText(dateFormat.format(new Date(log.getTimestamp())));
             logHolder.txtTimeTaken.setText(log.getTimeTaken() + " ms");
 
@@ -189,5 +191,10 @@ public class CommandLogAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             txtResult = itemView.findViewById(R.id.txt_result);
             txtTimeTaken = itemView.findViewById(R.id.txt_time_taken);
         }
+    }
+
+    public static String formatTime12Hour(long timestampMillis) {
+        SimpleDateFormat sdf = new SimpleDateFormat("hh:mm:ss a", Locale.getDefault());
+        return sdf.format(new Date(timestampMillis));
     }
 }

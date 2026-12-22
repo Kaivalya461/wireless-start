@@ -2,6 +2,8 @@ package in.kvapps.wirelessstart;
 
 import android.os.Bundle;
 import android.widget.Button;
+import android.widget.TextView;
+
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import androidx.lifecycle.ViewModelProvider;
@@ -42,10 +44,18 @@ public class VehicleCommandLogActivity extends AppCompatActivity {
         CommandLogAdapter adapter = new CommandLogAdapter();
         recyclerView.setAdapter(adapter);
 
-        // Setup ViewModel
+        // Setup ViewModel & Observers
+        TextView tvAvgTimeTaken = findViewById(R.id.tv_avg_time_taken);
         viewModel = new ViewModelProvider(this).get(VehicleCommandLogViewModel.class);
 
         viewModel.getLogList().observe(this, adapter::setLogs);
+        viewModel.getAverageLastTenTimeTaken().observe(this, avgMs -> {
+            if (avgMs == null) {
+                tvAvgTimeTaken.setText("--");
+            } else {
+                tvAvgTimeTaken.setText(avgMs + " ms");
+            }
+        });
 
         // Clear Logs Button
         Button btnClear = findViewById(R.id.btn_clear_logs);

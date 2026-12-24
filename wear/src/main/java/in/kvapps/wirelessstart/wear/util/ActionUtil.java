@@ -20,6 +20,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Set;
 
 import in.kvapps.wirelessstart.shared.constant.Constants;
+import in.kvapps.wirelessstart.shared.enums.CommandActionType;
+import in.kvapps.wirelessstart.shared.model.ActionResultPayload;
 
 public class ActionUtil {
     public static final String STOP_PATH = Constants.STOP_PATH;
@@ -86,5 +88,39 @@ public class ActionUtil {
         String cleanId = (vehicleMac != null) ? vehicleMac.trim() : "";
         String wireValue = cleanId + "|" + actionStartTime;
         return wireValue.getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+    * Strips out the time values from the Command.
+    * eg: START:1000 -> START, STOP:3000 -> STOP, etc.
+    * */
+    @NonNull
+    public static String extractCommandLabel(@Nullable String command) {
+        if (command == null) {
+            return "";
+        }
+        String trimmed = command.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        int colonIndex = trimmed.indexOf(':');
+        String prefix = colonIndex >= 0 ? trimmed.substring(0, colonIndex) : trimmed;
+        return prefix.trim();
+    }
+
+    @NonNull
+    public static CommandActionType resolveCommandActionType(@NonNull ActionResultPayload payload) {
+        // Otherwise map from an action/command string on ActionResultPayload:
+        String rawCommand = ActionUtil.extractCommandLabel(payload.command());
+        return switch (rawCommand.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "START", "UNLOCK" -> CommandActionType.PRIMARY;
+            case "STOP", "LOCK" -> CommandActionType.SECONDARY;
+            case "PWR", "PWR:ON", "PWR:OFF" -> CommandActionType.TERTIARY;
+            default -> CommandActionType.UNKNOWN;
+        };
+    }
+
+    public static boolean isActionSuccess(@NonNull ActionResultPayload payload) {
+        return Constants.COMMAND_SUCCESS.equals(payload.status());
     }
 }

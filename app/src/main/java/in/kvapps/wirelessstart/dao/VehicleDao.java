@@ -1,6 +1,7 @@
 package in.kvapps.wirelessstart.dao;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.lifecycle.LiveData;
 import androidx.room.Dao;
 import androidx.room.Insert;
@@ -90,4 +91,9 @@ public interface VehicleDao {
 
     @Query("UPDATE vehicles SET is_active = :active WHERE id = :vehicleId")
     void setVehicleActive(@NonNull String vehicleId, boolean active);
+
+    @Transaction
+    @Query("SELECT * FROM vehicles WHERE macAddress = :macAddress LIMIT 1")
+    @Nullable
+    VehicleWithSettings getVehicleWithSettingsByMac(@NonNull String macAddress);
 }

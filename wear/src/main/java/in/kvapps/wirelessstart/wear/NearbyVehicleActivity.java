@@ -215,7 +215,7 @@ public class NearbyVehicleActivity extends Activity {
 
         if (pulsingGlowView != null) {
             String displayName = resolveDisplayName(payload.vehicleName());
-            String parsedCommand = extractCommandLabel(payload.command());
+            String parsedCommand = ActionUtil.extractCommandLabel(payload.command());
             pulsingGlowView.setPerimeterText(displayName);
             pulsingGlowView.setCommandPerimeterText(parsedCommand);
         }
@@ -381,20 +381,6 @@ public class NearbyVehicleActivity extends Activity {
             return candidateName.trim();
         }
         return vehicleName;
-    }
-
-    @NonNull
-    private String extractCommandLabel(@Nullable String command) {
-        if (command == null) {
-            return "";
-        }
-        String trimmed = command.trim();
-        if (trimmed.isEmpty()) {
-            return "";
-        }
-        int colonIndex = trimmed.indexOf(':');
-        String prefix = colonIndex >= 0 ? trimmed.substring(0, colonIndex) : trimmed;
-        return prefix.trim();
     }
 
     @Nullable

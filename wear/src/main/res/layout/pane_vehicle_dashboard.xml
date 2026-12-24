@@ -19,28 +19,13 @@
         android:textSize="16sp"
         android:textStyle="bold" />
 
-    <ImageView
-        android:id="@+id/iv_vehicle_silhouette"
-        android:layout_width="112dp"
-        android:layout_height="0dp"
-        android:layout_marginTop="4dp"
-        android:layout_marginBottom="6dp"
-        android:layout_weight="1"
-        android:adjustViewBounds="true"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
-        android:clickable="true"
-        android:contentDescription="i20 WRC vehicle render"
-        android:focusable="true"
-        android:scaleType="fitCenter"
-        android:src="@drawable/ic_vehicle_generic" />
-
-    <!-- Inline Status (Dot + Text) anchored at bottom -->
+    <!-- Inline Status (Dot + Text) below vehicle name -->
     <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
         android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingBottom="4dp">
+        android:orientation="horizontal">
 
         <View
             android:id="@+id/status_indicator"
@@ -60,5 +45,29 @@
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/tv_vehicle_state"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:maxLines="1"
+        android:text="LOCKED"
+        android:textColor="#AAAAAA"
+        android:textSize="11sp" />
+
+    <ImageView
+        android:id="@+id/iv_vehicle_silhouette"
+        android:layout_width="112dp"
+        android:layout_height="0dp"
+        android:layout_marginTop="8dp"
+        android:layout_weight="1"
+        android:adjustViewBounds="true"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:clickable="true"
+        android:contentDescription="i20 WRC vehicle render"
+        android:focusable="true"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_vehicle_generic" />
 
 </LinearLayout>

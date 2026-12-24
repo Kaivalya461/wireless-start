@@ -7,4 +7,5 @@ public class VehicleSettingConstants {
     public static final int STOP_SLIDER_DEFAULT_VALUE = 3000;
 
     public static final String DEFAULT_VEHICLE_NAME = "Vehicle001";
+    public static final String DEFAULT_CONTROL_TYPE = "START_STOP";
 }

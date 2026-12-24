@@ -21,6 +21,7 @@ import in.kvapps.wirelessstart.ble.VehicleEventRepository;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.dto.VehicleEventData;
 import in.kvapps.wirelessstart.enums.VehicleEventType;
+import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.repository.CommandEventRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
 import in.kvapps.wirelessstart.shared.constant.VehicleSettingConstants;
@@ -131,7 +132,8 @@ public class WearSyncManager implements VehicleEventRepository.VehicleEventListe
                             false,
                             "Unknown",
                             resolvedName,
-                            vehicle.isActive()
+                            vehicle.isActive(),
+                            null
                     );
                 });
                 break;
@@ -142,20 +144,23 @@ public class WearSyncManager implements VehicleEventRepository.VehicleEventListe
                             + (vehicleRepository == null ? "vehicleRepository" : "macAddress"));
                     return;
                 }
-                vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
+                vehicleRepository.getVehicleWithSettingsAsync(macAddress, vehicleWithSettings -> {
+                    Vehicle vehicle = vehicleWithSettings != null ? vehicleWithSettings.getVehicle() : null;
                     if (vehicle == null) {
                         Log.e(TAG, "Vehicle not found in repository for VEHICLE_ADDED MAC: " + macAddress);
                         return;
                     }
 
-                    Log.i(TAG, "Vehicle added for MAC: " + macAddress);
+                    String controlType = VehicleUtils.resolveControlType(vehicleWithSettings);
+                    Log.i(TAG, "Vehicle added for MAC: " + macAddress + " | controlType: " + controlType);
                     WearSyncUtils.syncVehicleState(
                             context,
                             macAddress,
                             false,
                             DISCONNECTED.getDisplayName(),
                             VehicleUtils.resolveVehicleName(vehicle.getName()),
-                            vehicle.isActive()
+                            vehicle.isActive(),
+                            controlType
                     );
                 });
                 break;
@@ -171,7 +176,8 @@ public class WearSyncManager implements VehicleEventRepository.VehicleEventListe
                         false,
                         "Unknown",
                         "DeletedVehicle",
-                        false
+                        false,
+                        null
                 );
                 break;
         }
@@ -278,6 +284,7 @@ public class WearSyncManager implements VehicleEventRepository.VehicleEventListe
                     command,
                     result,
                     vehicleId,
+                    vehicle.getMacAddress(),
                     vehicleName,
                     commandSource
             );

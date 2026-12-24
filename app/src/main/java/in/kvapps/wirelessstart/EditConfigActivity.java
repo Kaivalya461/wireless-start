@@ -38,7 +38,7 @@ import in.kvapps.wirelessstart.ble.VehicleEventRepository;
 import in.kvapps.wirelessstart.ble.security.TrustedUserStore;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.enums.AuthRole;
-import in.kvapps.wirelessstart.enums.VehicleControlType;
+import in.kvapps.wirelessstart.shared.enums.VehicleControlType;
 import in.kvapps.wirelessstart.enums.VehicleEventType;
 import in.kvapps.wirelessstart.helper.WirelessStartFirestoreHelper;
 import in.kvapps.wirelessstart.model.AccountAccessEntity;

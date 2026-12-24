@@ -1,4 +1,4 @@
-package in.kvapps.wirelessstart.enums;
+package in.kvapps.wirelessstart.shared.enums;
 
 public enum VehicleControlType {
     START_STOP("START", "STOP", null),

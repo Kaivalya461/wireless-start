@@ -48,7 +48,7 @@ import in.kvapps.wirelessstart.domain.DeviceProtocolHandler;
 import in.kvapps.wirelessstart.dto.CmdExecResultData;
 import in.kvapps.wirelessstart.dto.CmdRequestDto;
 import in.kvapps.wirelessstart.enums.AuthRole;
-import in.kvapps.wirelessstart.enums.CommandActionType;
+import in.kvapps.wirelessstart.shared.enums.CommandActionType;
 import in.kvapps.wirelessstart.enums.ConnectionState;
 import in.kvapps.wirelessstart.helper.OwnerAvatarHelper;
 import in.kvapps.wirelessstart.model.Vehicle;

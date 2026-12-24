@@ -22,11 +22,13 @@ import java.nio.charset.StandardCharsets;
 
 import in.kvapps.wirelessstart.shared.constant.Constants;
 import in.kvapps.wirelessstart.shared.enums.CommandSource;
+import in.kvapps.wirelessstart.shared.enums.CommandActionType;
 import in.kvapps.wirelessstart.shared.enums.VehicleNearbyEvent;
 import in.kvapps.wirelessstart.shared.model.ActionResultPayload;
 import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
 import in.kvapps.wirelessstart.wear.pubsub.NearbyVehicleEventBus;
 import in.kvapps.wirelessstart.wear.pubsub.StartEventBus;
+import in.kvapps.wirelessstart.wear.util.ActionUtil;
 import in.kvapps.wirelessstart.wear.util.CommandLogUtil;
 
 // Listener to consume messages sent by Phone App
@@ -68,6 +70,11 @@ public class PhoneMessageListenerService extends WearableListenerService {
         if (payload == null) {
             Log.w(TAG, "null ActionResultPayload received on ACTION_RESULT_EVENT_PATH");
             return;
+        }
+
+        if (ActionUtil.isActionSuccess(payload)) {
+            CommandActionType actionType = ActionUtil.resolveCommandActionType(payload);
+            VehicleActionHistoryTracker.getInstance().recordAction(payload.vehicleMac(), actionType);
         }
 
         NearbyVehicleEventBus.notifyStopPulseEffect(payload);

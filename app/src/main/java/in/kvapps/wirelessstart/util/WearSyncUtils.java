@@ -55,7 +55,8 @@ public class WearSyncUtils {
                                         boolean isConnected,
                                         String statusText,
                                         @NonNull String vehicleName,
-                                        boolean isActive) {
+                                        boolean isActive,
+                                        @Nullable String controlType) {
         String resolvedVehicleName = !vehicleName.trim().isEmpty()
                 ? vehicleName.trim()
                 : VehicleSettingConstants.DEFAULT_VEHICLE_NAME;
@@ -68,6 +69,9 @@ public class WearSyncUtils {
         dataMap.getDataMap().putString("status_text", statusText);
         dataMap.getDataMap().putString("vehicle_name", resolvedVehicleName);
         dataMap.getDataMap().putBoolean("is_active", isActive);
+        if (controlType != null && !controlType.trim().isEmpty()) {
+            dataMap.getDataMap().putString("control_type", controlType.trim());
+        }
         dataMap.getDataMap().putLong("timestamp", System.currentTimeMillis());
 
         PutDataRequest request = dataMap.asPutDataRequest();

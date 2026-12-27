@@ -13,6 +13,7 @@ import android.graphics.Path;
 import android.graphics.PathMeasure;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextPaint;
@@ -20,6 +21,7 @@ import android.text.TextUtils;
 import android.util.AttributeSet;
 import android.util.Log;
 import android.util.TypedValue;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
@@ -39,7 +41,8 @@ import in.kvapps.wirelessstart.wear.R;
 public class PulsingGlowView extends View {
 
     private static final String TAG = "PulsingGlowView";
-    private static final long SUCCESS_HOLD_MS = 4000L;
+    private static final long RESULT_HOLD_MS = 4000L;
+    private static final long COLOR_TRANSITION_MS = 300L;
     private static final long SUCCESS_HANDOFF_MS = 300L;
     private static final long SMOOTH_HANDOFF_MS = 250L;
     private static final long REVEAL_MS = 1100L;
@@ -350,28 +353,39 @@ public class PulsingGlowView extends View {
         }
     }
 
-    public void startFadeOut(boolean isSuccess, @Nullable Runnable onFinished) {
+    public void startFadeOut(@Nullable Boolean isSuccess, @Nullable Runnable onFinished) {
         if (state == GlowState.IDLE && currAlphaFactor <= 0f && currTextAlphaFactor <= 0f) {
             if (onFinished != null) onFinished.run();
             return;
         }
-        int gen = beginTransition(isSuccess ? GlowState.SUCCESS_HOLD : GlowState.FADING_OUT);
+
+        boolean hasHold = isSuccess != null;
+        int gen = beginTransition(Boolean.TRUE.equals(isSuccess) ? GlowState.SUCCESS_HOLD : GlowState.FADING_OUT);
         stopGlowAnimationOnly();
 
-        if (!isSuccess) {
+        if (!hasHold) {
             startFadeOutAnimation(gen, onFinished);
             return;
         }
-        animateToSuccessColors(gen, () -> {
-            if (!isCurrentTransition(gen) || state != GlowState.SUCCESS_HOLD || !isAttachedToWindow()) return;
-            startSuccessHoldPulseAnimation(gen);
+
+        int targetCore = isSuccess ? coreColorSuccess : timeoutCoreColor;
+        int targetGlow = isSuccess ? glowColorSuccess : timeoutGlowColor;
+        if (!isSuccess) {
+            triggerRejectHaptic();
+        }
+
+        animateToTargetColors(gen, targetCore, targetGlow, () -> {
+            if (!isCurrentTransition(gen) || !isAttachedToWindow()) return;
+            if (isSuccess && state == GlowState.SUCCESS_HOLD) {
+                startSuccessHoldPulseAnimation(gen);
+            }
             pendingFadeOutRunnable = () -> {
                 pendingFadeOutRunnable = null;
-                if (isCurrentTransition(gen) && state == GlowState.SUCCESS_HOLD) {
+                if (isCurrentTransition(gen)) {
                     startFadeOutAnimation(beginTransition(GlowState.FADING_OUT), onFinished);
                 }
             };
-            mainHandler.postDelayed(pendingFadeOutRunnable, SUCCESS_HOLD_MS);
+            mainHandler.postDelayed(pendingFadeOutRunnable, RESULT_HOLD_MS);
         });
     }
 
@@ -394,15 +408,15 @@ public class PulsingGlowView extends View {
         });
     }
 
-    private void animateToSuccessColors(int gen, @NonNull Runnable onComplete) {
+    private void animateToTargetColors(int gen, int targetCore, int targetGlow, @NonNull Runnable onComplete) {
         int startCore = currCoreColor, startGlow = currGlowColor;
         float startAlpha = Math.max(currAlphaFactor, 0.3f);
         float startText = Math.max(currTextAlphaFactor, startAlpha);
 
-        launchActiveAnimator(0f, 1f, 300L, accelDecel, f -> {
+        launchActiveAnimator(0f, 1f, COLOR_TRANSITION_MS, accelDecel, f -> {
             if (!isCurrentTransition(gen)) return;
-            currCoreColor = (Integer) argbEvaluator.evaluate(f, startCore, coreColorSuccess);
-            currGlowColor = (Integer) argbEvaluator.evaluate(f, startGlow, glowColorSuccess);
+            currCoreColor = (Integer) argbEvaluator.evaluate(f, startCore, targetCore);
+            currGlowColor = (Integer) argbEvaluator.evaluate(f, startGlow, targetGlow);
             currTextAlphaFactor = startText + ((1f - startText) * f);
             updatePaints(startAlpha + ((1f - startAlpha) * f));
             invalidate();
@@ -598,7 +612,7 @@ public class PulsingGlowView extends View {
         int startCore = currCoreColor;
         int startGlow = currGlowColor;
         ValueAnimator colorAnim = ValueAnimator.ofFloat(0f, 1f);
-        colorAnim.setDuration(250L);
+        colorAnim.setDuration(COLOR_TRANSITION_MS);
         colorAnim.setInterpolator(accelDecel);
         colorAnim.addUpdateListener(a -> {
             if (state == GlowState.IDLE || state == GlowState.FADING_OUT) {
@@ -635,5 +649,11 @@ public class PulsingGlowView extends View {
         });
         activeAnimator = anim;
         anim.start();
+    }
+
+    private void triggerRejectHaptic() {
+        if (isAttachedToWindow()) {
+            performHapticFeedback(HapticFeedbackConstants.REJECT);
+        }
     }
 }

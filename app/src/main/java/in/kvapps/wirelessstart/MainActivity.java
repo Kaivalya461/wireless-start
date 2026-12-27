@@ -351,7 +351,8 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
         onLog((isWatch ? "[WATCH RX] " : "") + "Command: " + resultPayload.getExecutedCommand() + " | " + resultPayload.getResult() + " | TimeTaken: " + resultPayload.getTimeTaken() + "ms");
 
         if (isWatch) {
-            FeedbackUtils.sendCmdResultAckToWatch(this, resultPayload.getResult());
+            // isWatch is always false
+//            FeedbackUtils.sendCmdResultAckToWatch(this, resultPayload.getResult());
         } else if (Constants.COMMAND_SUCCESS.equals(resultPayload.getResult())) {
             FeedbackUtils.triggerDoubleVibrate(this);
         }
@@ -486,9 +487,17 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     }
 
     private void showAboutDialog() {
+        String credits = "App Version: " + BuildConfig.VERSION_NAME
+                + "\n\nLauncher Icon by Satawat Anukul"
+                + "\n\n3D Model Image:"
+                + "\n\"2022 Hyundai i20 Asta\" by Ddiaz Design"
+                + "\nLicense: CC BY-NC-SA 4.0"
+                + "\nhttps://creativecommons.org/licenses/by-nc-sa/4.0/"
+                + "\nModified: Cropped/resized for app UI.";
+
         new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle("About & Credits")
-                .setMessage("App Version: " + BuildConfig.VERSION_NAME + "\n\nLauncher Icon by Satawat Anukul")
+                .setMessage(credits)
                 .setPositiveButton("OK", (d, w) -> d.dismiss())
                 .show();
     }

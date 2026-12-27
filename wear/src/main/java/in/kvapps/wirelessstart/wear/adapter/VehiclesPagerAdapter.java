@@ -118,12 +118,12 @@ public class VehiclesPagerAdapter extends RecyclerView.Adapter<VehiclesPagerAdap
     @NonNull
     private static VehicleControlType parseControlType(@Nullable String rawControlType) {
         if (rawControlType == null || rawControlType.trim().isEmpty()) {
-            return VehicleControlType.LOCK_UNLOCK;
+            return VehicleControlType.UNKNOWN;
         }
         try {
             return VehicleControlType.valueOf(rawControlType.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {
-            return VehicleControlType.LOCK_UNLOCK;
+            return VehicleControlType.UNKNOWN;
         }
     }
 
@@ -212,6 +212,8 @@ public class VehiclesPagerAdapter extends RecyclerView.Adapter<VehiclesPagerAdap
     }
 
     private final class VehiclePaneHolder extends RecyclerView.ViewHolder {
+        private static final long SILHOUETTE_FADE_MS = 220L;
+
         private final TextView tvVehicleName;
         private final ImageView ivVehicleSilhouette;
         private final View statusIndicator;
@@ -223,6 +225,8 @@ public class VehiclesPagerAdapter extends RecyclerView.Adapter<VehiclesPagerAdap
         private WearVehicleConnectionManager.WearVehicleItem boundItem;
         @Nullable
         private LiveData<CommandActionType> observedActionLiveData;
+        @Nullable
+        private Integer lastRenderedDrawableRes;
 
         VehiclePaneHolder(@NonNull View itemView) {
             super(itemView);
@@ -242,6 +246,7 @@ public class VehiclesPagerAdapter extends RecyclerView.Adapter<VehiclesPagerAdap
                     if (tvVehicleState != null) {
                         tvVehicleState.setText(vehicleStateText);
                     }
+                    updateSilhouetteDrawable(controlType, vehicleStateText, true);
                 }
             };
 
@@ -263,6 +268,19 @@ public class VehiclesPagerAdapter extends RecyclerView.Adapter<VehiclesPagerAdap
                     item.isConnected() ? R.drawable.indicator_online : R.drawable.indicator_offline
             );
 
+            VehicleControlType controlType = parseControlType(item.controlType());
+            CommandActionType currentAction = VehicleActionHistoryTracker.getInstance()
+                    .getEligibleLastActionLiveData(item.vehicleMac()).getValue();
+            String initialStateText = VehicleActionHistoryTracker.resolveVehicleStateText(
+                    controlType,
+                    currentAction
+            );
+            if (tvVehicleState != null) {
+                tvVehicleState.setText(initialStateText);
+            }
+            // Set immediately without animation when binding/recycling a page
+            updateSilhouetteDrawable(controlType, initialStateText, false);
+
             LiveData<CommandActionType> nextLiveData = VehicleActionHistoryTracker.getInstance()
                     .getEligibleLastActionLiveData(item.vehicleMac());
             if (observedActionLiveData != nextLiveData) {
@@ -272,6 +290,48 @@ public class VehiclesPagerAdapter extends RecyclerView.Adapter<VehiclesPagerAdap
                 observedActionLiveData = nextLiveData;
                 observedActionLiveData.observe(lifecycleOwner, actionObserver);
             }
+        }
+
+        private void updateSilhouetteDrawable(@NonNull VehicleControlType controlType,
+                                              @Nullable String vehicleStateText,
+                                              boolean animate) {
+            if (ivVehicleSilhouette == null) {
+                return;
+            }
+
+            int targetRes;
+            if (VehicleControlType.LOCK_UNLOCK.equals(controlType)) {
+                boolean isUnlocked = vehicleStateText != null
+                        && "UNLOCKED".equalsIgnoreCase(vehicleStateText.trim());
+                targetRes = isUnlocked ? R.drawable.i20_unlocked : R.drawable.i20_locked;
+            } else {
+                targetRes = R.drawable.ic_vehicle_generic;
+            }
+
+            if (lastRenderedDrawableRes != null && lastRenderedDrawableRes == targetRes) {
+                return;
+            }
+            lastRenderedDrawableRes = targetRes;
+
+            ivVehicleSilhouette.animate().cancel();
+            if (!animate) {
+                ivVehicleSilhouette.setAlpha(1f);
+                ivVehicleSilhouette.setImageResource(targetRes);
+                return;
+            }
+
+            long halfDuration = SILHOUETTE_FADE_MS / 2;
+            ivVehicleSilhouette.animate()
+                    .alpha(0.15f)
+                    .setDuration(halfDuration)
+                    .withEndAction(() -> {
+                        ivVehicleSilhouette.setImageResource(targetRes);
+                        ivVehicleSilhouette.animate()
+                                .alpha(1f)
+                                .setDuration(halfDuration)
+                                .start();
+                    })
+                    .start();
         }
     }
 

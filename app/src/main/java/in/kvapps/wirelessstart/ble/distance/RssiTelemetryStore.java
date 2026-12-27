@@ -1,5 +1,7 @@
 package in.kvapps.wirelessstart.ble.distance;
 
+import android.util.Log;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -110,5 +112,35 @@ public class RssiTelemetryStore {
         connectedState.remove(macAddress);
         dbmHistory.remove(macAddress);
         dbmEma.remove(macAddress);
+    }
+
+    private static final String TAG = "RssiTelemetryStore";
+    public boolean isFilteredRssiBelow(String macAddress, long nowMs, int minRssiDbm) {
+        if (macAddress == null) {
+            Log.d(TAG, "isFilteredRssiBelow: macAddress is null -> false");
+            return false;
+        }
+
+        Long updatedAt = lastUpdatedMs.get(macAddress);
+        if (updatedAt == null) {
+            Log.d(TAG, "isFilteredRssiBelow: no lastUpdatedMs for mac=" + macAddress + " -> false");
+            return false;
+        }
+
+        long ageMs = nowMs - updatedAt;
+        if (ageMs > staleRssiMs) {
+            Log.d(TAG, "isFilteredRssiBelow: stale RSSI for mac=" + macAddress
+                    + ", ageMs=" + ageMs + " > staleRssiMs=" + staleRssiMs + " -> false");
+            return false;
+        }
+
+        Integer latestFiltered = filteredRssi.get(macAddress);
+        boolean below = latestFiltered != null && latestFiltered < minRssiDbm;
+        Log.d(TAG, "isFilteredRssiBelow: mac=" + macAddress
+                + ", filteredRssi=" + latestFiltered
+                + ", threshold=" + minRssiDbm
+                + ", ageMs=" + ageMs
+                + " -> " + below);
+        return below;
     }
 }

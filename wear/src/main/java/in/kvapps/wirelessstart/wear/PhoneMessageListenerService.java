@@ -46,10 +46,6 @@ public class PhoneMessageListenerService extends WearableListenerService {
         String path = messageEvent.getPath();
 
         switch (path) {
-            case Constants.START_COMMAND_RESULT_PATH:
-                handleStartCommandResult(messageEvent);
-                break;
-
             case Constants.VEHICLE_NEARBY_EVENT_PATH:
                 handleVehicleNearbyEventMessage(messageEvent);
                 break;
@@ -75,6 +71,10 @@ public class PhoneMessageListenerService extends WearableListenerService {
         if (ActionUtil.isActionSuccess(payload)) {
             CommandActionType actionType = ActionUtil.resolveCommandActionType(payload);
             VehicleActionHistoryTracker.getInstance().recordAction(payload.vehicleMac(), actionType);
+            triggerDoubleVibrate(this);
+            StartEventBus.notifySuccess(); // Used by legacy ShortcutStartActivity and ShortcutFlipFlopActivity
+        } else if (ActionUtil.isActionFailure(payload)) {
+            StartEventBus.notifyFailure();
         }
 
         NearbyVehicleEventBus.notifyStopPulseEffect(payload);
@@ -85,18 +85,6 @@ public class PhoneMessageListenerService extends WearableListenerService {
                     ? Math.abs(SystemClock.elapsedRealtime() - payload.commandStartTime())
                     : null;
             CommandLogUtil.sendCommandLogUpsertToPhone(this, payload, timeTaken);
-        }
-    }
-
-    private void handleStartCommandResult(@NonNull MessageEvent messageEvent) {
-        Log.d(TAG, "Start_Success message received from phone. Triggering command completion watch feedback.");
-        String command = new String(messageEvent.getData(), StandardCharsets.UTF_8);
-
-        if (Constants.COMMAND_SUCCESS.equals(command)) {
-            triggerDoubleVibrate(this);
-            StartEventBus.notifySuccess();
-        } else if (Constants.COMMAND_FAILURE.equals(command)) {
-            StartEventBus.notifyFailure();
         }
     }
 
@@ -186,7 +174,8 @@ public class PhoneMessageListenerService extends WearableListenerService {
     private void triggerDoubleVibrate(Context context) {
         Vibrator vibrator = getVibrator(context);
         if (vibrator != null && vibrator.hasVibrator()) {
-            long[] timings = {0, 80, 80, 80};
+            // Wait 0ms | Buzz 110ms (max) | Pause 100ms | Buzz 140ms (max)
+            long[] timings = {0, 110, 100, 140};
             int[] amplitudes = {0, 255, 0, 255};
             vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1));
         }

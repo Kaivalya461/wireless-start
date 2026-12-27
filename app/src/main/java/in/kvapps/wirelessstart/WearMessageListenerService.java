@@ -30,6 +30,7 @@ import in.kvapps.wirelessstart.ble.BleCommandManager;
 import in.kvapps.wirelessstart.ble.BleDeviceSession;
 import in.kvapps.wirelessstart.ble.BleForegroundService;
 import in.kvapps.wirelessstart.ble.BleManager;
+import in.kvapps.wirelessstart.ble.VehicleDistanceManager;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.dto.CmdRequestDto;
 import in.kvapps.wirelessstart.shared.enums.CommandActionType;
@@ -42,7 +43,6 @@ import in.kvapps.wirelessstart.shared.constant.Constants;
 import in.kvapps.wirelessstart.shared.enums.CommandSource;
 import in.kvapps.wirelessstart.shared.model.CommandLogUpsertEventPayload;
 import in.kvapps.wirelessstart.util.AppLogger;
-import in.kvapps.wirelessstart.util.FeedbackUtils;
 import in.kvapps.wirelessstart.util.VehicleUtils;
 import in.kvapps.wirelessstart.util.WearSyncUtils;
 
@@ -58,6 +58,7 @@ public class WearMessageListenerService extends WearableListenerService {
     @Inject PreferenceManager preferenceManager;
     @Inject BleCommandManager bleCommandManager;
     @Inject CommandLogsRepository commandLogsRepository;
+    @Inject VehicleDistanceManager vehicleDistanceManager;
 
     private ExecutorService wearExecutor;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -138,7 +139,6 @@ public class WearMessageListenerService extends WearableListenerService {
             Vehicle selectedVehicle = loadSelectedVehicleSync(vehicleMac);
             if (selectedVehicle == null) {
                 AppLogger.logToDatabaseAndLogcat(this, TAG, "[BLE BACKGROUND] No target vehicle found for watch command.");
-                mainHandler.post(() -> FeedbackUtils.sendCmdResultAckToWatch(this, Constants.COMMAND_SYSTEM_FAILURE));
                 return;
             }
 
@@ -156,6 +156,21 @@ public class WearMessageListenerService extends WearableListenerService {
                 CommandLogEntity lastLog = awaitLatestLog(latestLogFuture);
 
                 actionToRun = resolveFlipFlopActionSync(settings, lastLog);
+                if (vehicleDistanceManager != null && vehicleDistanceManager.isFlipFlopBlockedByDistance(mac)) {
+                    AppLogger.logToDatabaseAndLogcat(this, TAG,
+                            "[WATCH] FLIP_FLOP blocked: vehicle RSSI < threshold for vehicle=" + selectedVehicle.getName());
+                    if (bleCommandManager != null) {
+                        bleCommandManager.logFailedCommand(
+                                selectedVehicle,
+                                settings,
+                                actionToRun,
+                                Constants.COMMAND_OUT_OF_RANGE,
+                                actionStartTime,
+                                CommandSource.WATCH
+                        );
+                    }
+                    return;
+                }
             }
 
             if (actionToRun == null) {
@@ -205,7 +220,7 @@ public class WearMessageListenerService extends WearableListenerService {
                 vehicle.getMacAddress(),
                 action,
                 false,
-                resultPayload -> FeedbackUtils.sendCmdResultAckToWatch(this, resultPayload.getResult()),
+                resultPayload -> Log.d(TAG, "dispatchWatchCommand sendCommand Callback -> Result: " + resultPayload.getResult()),
                 actionStartedAt,
                 CommandSource.WATCH
         );

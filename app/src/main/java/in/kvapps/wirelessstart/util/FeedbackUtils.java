@@ -87,7 +87,8 @@ public class FeedbackUtils {
      * @param context The application context
      * @param resultPayload Constants.START_SUCCESS or Constants.START_FAILURE
      */
-    public static void sendCmdResultAckToWatch(Context context, String resultPayload) {
+    // Deprecated
+    private static void sendCmdResultAckToWatch(Context context, String resultPayload) {
         if (context == null) return;
         byte[] payload = resultPayload != null
                 ? resultPayload.getBytes(StandardCharsets.UTF_8)

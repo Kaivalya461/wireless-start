@@ -123,4 +123,8 @@ public class ActionUtil {
     public static boolean isActionSuccess(@NonNull ActionResultPayload payload) {
         return Constants.COMMAND_SUCCESS.equals(payload.status());
     }
+
+    public static boolean isActionFailure(@NonNull ActionResultPayload payload) {
+        return Constants.COMMAND_FAILURE.equals(payload.status());
+    }
 }

@@ -88,7 +88,7 @@ public class NearbyVehicleActivity extends Activity {
         setContentView(R.layout.activity_proximity_start);
 
         pulsingGlowView = findViewById(R.id.pulsingGlowView);
-        finishRunnable = () -> finishWithFadeOut(false);
+        finishRunnable = () -> finishWithFadeOut(null);
 
         Intent intent = getIntent();
         applyIntent(intent);
@@ -127,7 +127,7 @@ public class NearbyVehicleActivity extends Activity {
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (event.getAction() == MotionEvent.ACTION_DOWN) {
-            finishWithFadeOut(false);
+            finishWithFadeOut(null);
             return true;
         }
         return super.onTouchEvent(event);
@@ -149,7 +149,6 @@ public class NearbyVehicleActivity extends Activity {
         isFinished = false;
 
         currentVehicleMac = extractTrimmedOrNull(intent, PhoneMessageListenerService.EXTRA_VEHICLE_MAC);
-        vehicleName = getVehicleNameForAnimation(currentVehicleMac);
         vehicleName = getVehicleNameForAnimation(currentVehicleMac);
         commandLabel = "";
 
@@ -339,7 +338,7 @@ public class NearbyVehicleActivity extends Activity {
         cancelFinishAfterFade();
     }
 
-    private void finishWithFadeOut(boolean isSuccess) {
+    private void finishWithFadeOut(@Nullable Boolean isSuccess) {
         if (isFinished) {
             return;
         }

@@ -28,11 +28,13 @@ public class VehicleDistanceManager {
     private static final int REQUIRED_PROXIMITY_READINGS = 3; // ~0.8s - 1.2s at 400ms/poll
 
     private static final int DEFAULT_DISCONNECT_THRESHOLD_DBM = -85;
-    private static final int REQUIRED_CONSECUTIVE_LOW_READINGS = 2; // ~0.8s at 400ms/poll
+    private static final int REQUIRED_CONSECUTIVE_LOW_READINGS = 7; // ~2.8s at 400ms/poll
 
     private static final int HYSTERESIS_DBM = 5;
     private static final int REQUIRED_CLOSEST_SWITCH_POLLS = 2; // ~0.8s at 400ms/poll
     private static final int MIN_CLOSEST_RSSI_DBM = -80;
+
+    private static final int DEFAULT_FLIP_FLOP_MIN_RSSI_DBM = -75;
 
     private final Context context;
     private final PreferenceManager preferenceManager;
@@ -155,5 +157,19 @@ public class VehicleDistanceManager {
             return;
         }
         thresholdCoordinator.preloadThresholds(macAddress, connectThreshold, disconnectThreshold);
+    }
+
+    public boolean isFlipFlopBlockedByDistance(String macAddress) {
+        if (macAddress == null) {
+            return false;
+        }
+        Integer connectThreshold = thresholdCoordinator.getOrRequestConnectThreshold(macAddress);
+        int minRssiThreshold = connectThreshold != null ? connectThreshold : DEFAULT_FLIP_FLOP_MIN_RSSI_DBM;
+
+        long now = SystemClock.elapsedRealtime();
+        Object lock = lockFor(macAddress);
+        synchronized (lock) {
+            return telemetryStore.isFilteredRssiBelow(macAddress, now, minRssiThreshold);
+        }
     }
 }

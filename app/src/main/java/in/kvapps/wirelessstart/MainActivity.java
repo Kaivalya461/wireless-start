@@ -64,7 +64,7 @@ import in.kvapps.wirelessstart.util.FeedbackUtils;
 import in.kvapps.wirelessstart.util.PermissionUtils;
 
 @AndroidEntryPoint
-public class MainActivity extends AppCompatActivity implements BleManager.BleListener, VehicleUiConnectionManager.ConnectionLifecycleListener {
+public class MainActivity extends AppCompatActivity implements VehicleUiConnectionManager.ConnectionLifecycleListener {
     private static final String TAG = Constants.PHONE_MAIN_ACTIVITY_TAG;
 
     // UI Controls
@@ -153,10 +153,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     private void initDependencies() {
         dbHelper = new VoltageDbHelper(this);
         isTelemetryEnabled = preferenceManager.isTelemetryEnabled();
-
-        if (bleManager != null) {
-            bleManager.setListener(this);
-        }
 
         deviceProtocolHandler.setListener(getDPHListener());
 
@@ -253,9 +249,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
         connectionManager.register();
         deviceProtocolHandler.setListener(getDPHListener());
 
-        if (bleManager != null) {
-            bleManager.setListener(this);
-        }
         loadStoredLogsForToday();
 
         if (preferenceManager != null && bleManager != null) {
@@ -278,10 +271,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
         super.onDestroy();
         backgroundExecutor.shutdown();
         if (dbHelper != null) dbHelper.close();
-
-        if (bleManager != null) {
-            bleManager.setListener(null);
-        }
     }
 
     @Override
@@ -295,11 +284,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
             txtLog.append(styledLog);
             if (scrollLog != null) scrollLog.post(() -> scrollLog.fullScroll(View.FOCUS_DOWN));
         });
-    }
-
-    @Override
-    public void onDataReceived(String macAddress, byte[] rawData) {
-        if (deviceProtocolHandler != null) deviceProtocolHandler.parseIncomingData(macAddress, rawData);
     }
 
     // --- Actions & Helpers ---
@@ -516,16 +500,8 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
             new DeviceProtocolHandler.ProtocolListener() {
                 @Override
                 public void onVoltageReady(String mac, float voltage) {
-                    if (!isTelemetryEnabled || mac == null) return;
-                    long now = System.currentTimeMillis();
+                    if (!isTelemetryEnabled || mac == null || !isAppInForeground) return;
 
-                    backgroundExecutor.execute(() -> {
-                        if (dbHelper != null) {
-                            dbHelper.insertReading(mac, now, voltage);
-                        }
-                    });
-
-                    if (!isAppInForeground) return;
                     runOnUiThread(() -> {
                         if (isFinishing() || isDestroyed()) return;
                         List<VehicleWithSettings> currentList = vehicleAdapter.getCurrentList();

@@ -49,7 +49,7 @@ import in.kvapps.wirelessstart.util.VehicleUtils;
 public class BleManager {
 
     public interface BleListener {
-        void onDataReceived(String macAddress, byte[] rawData);
+        void onDataReceived(@NonNull String macAddress, byte[] rawData);
     }
 
     private static final String TAG = "BleManager";
@@ -64,7 +64,6 @@ public class BleManager {
     private static final UUID CLIENT_CHARACTERISTIC_CONFIG_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
     private final Context context;
-    private BleListener listener;
     private final Set<BleListener> listeners = ConcurrentHashMap.newKeySet();
     private final BluetoothAdapter bluetoothAdapter;
     private final PreferenceManager preferenceManager;
@@ -94,7 +93,6 @@ public class BleManager {
                       VehicleDistanceManager vehicleDistanceManager,
                       BleAuthCoordinator authCoordinator) {
         this.context = context.getApplicationContext();
-        this.listener = null; // Setting null during initial construct.
         this.bluetoothAdapter = BluetoothAdapter.getDefaultAdapter();
         this.preferenceManager = preferenceManager;
         this.vehicleRepository = vehicleRepository;
@@ -126,10 +124,6 @@ public class BleManager {
     // =========================================================================
     // Public API & Lifecycle
     // =========================================================================
-
-    public void setListener(BleListener listener) {
-        this.listener = listener;
-    }
     public void addListener(@NonNull BleListener bleListener) {
         listeners.add(bleListener);
     }
@@ -495,10 +489,6 @@ public class BleManager {
         }
 
         // Main characteristic (and slot notifications) go to registered listeners
-        BleListener singleListener = this.listener;
-        if (singleListener != null) {
-            singleListener.onDataReceived(macAddress, value);
-        }
         for (BleListener registered : listeners) {
             registered.onDataReceived(macAddress, value);
         }

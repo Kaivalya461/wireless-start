@@ -370,10 +370,12 @@ public class BleDeviceSession {
     public void syncInitializationSequence(Runnable... tasks) {
         if (tasks == null || tasks.length == 0) return;
 
+        long delayInMillis = 40L;
+        Log.i(TAG, "syncInitializationSequence triggered, No. of Tasks: " + tasks.length + ", Delay in Millis between each: " + delayInMillis);
         Handler handler = new Handler(Looper.getMainLooper());
         for (int i = 0; i < tasks.length; i++) {
             final Runnable task = tasks[i];
-            long delayMillis = i * 100L;
+            long delayMillis = i * delayInMillis;
             handler.postDelayed(() -> {
                 if (isConnected()) {
                     task.run();

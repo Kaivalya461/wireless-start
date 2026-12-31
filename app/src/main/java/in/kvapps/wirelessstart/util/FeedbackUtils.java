@@ -1,6 +1,7 @@
 package in.kvapps.wirelessstart.util;
 
 import static androidx.core.app.NotificationCompat.PRIORITY_DEFAULT;
+import static androidx.core.app.NotificationCompat.PRIORITY_HIGH;
 
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -13,6 +14,8 @@ import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.util.Log;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat.*;
 
 import com.google.android.gms.wearable.MessageClient;
@@ -87,7 +90,8 @@ public class FeedbackUtils {
      * @param context The application context
      * @param resultPayload Constants.START_SUCCESS or Constants.START_FAILURE
      */
-    public static void sendCmdResultAckToWatch(Context context, String resultPayload) {
+    // Deprecated
+    private static void sendCmdResultAckToWatch(Context context, String resultPayload) {
         if (context == null) return;
         byte[] payload = resultPayload != null
                 ? resultPayload.getBytes(StandardCharsets.UTF_8)
@@ -106,7 +110,7 @@ public class FeedbackUtils {
 
         if (BuildConfig.DEBUG) {
             Log.i(TAG, "sendVehicleNearbyToWatch triggered, vehicleName: "
-                    + payloadObj.getVehicleName() + ", Rssi: " + payloadObj.getRssi());
+                    + payloadObj.getVehicleMac() + ", Rssi: " + payloadObj.getRssi());
         }
 
         byte[] payload = GSON.toJson(payloadObj).getBytes(StandardCharsets.UTF_8);
@@ -202,6 +206,75 @@ public class FeedbackUtils {
                 .setGroupSummary(true)
                 .setAutoCancel(true)
                 .setPriority(PRIORITY_DEFAULT);
+
+        notificationManager.notify(summaryNotificationId, summaryBuilder.build());
+    }
+
+    public static void showLowBatteryNotification(Context context, @NonNull String macAddress, @Nullable String vehicleName,
+                                                  float voltage) {
+        if (context == null) return;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+        }
+
+        String channelId = "low_battery_channel";
+        String groupKey = "wireless_status_group";
+        int summaryNotificationId = Constants.SUMMARY_NOTIFICATION_ID;
+
+        NotificationManager notificationManager =
+                (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (notificationManager == null) return;
+
+        NotificationChannel channel = new NotificationChannel(
+                channelId,
+                "Low Battery Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+        );
+        channel.setDescription("Notifies when vehicle battery voltage drops below threshold");
+        notificationManager.createNotificationChannel(channel);
+
+        Intent intent = new Intent(context, MainActivity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+
+        PendingIntent pendingIntent = PendingIntent.getActivity(
+                context,
+                0,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        String targetLabel = vehicleName != null && !vehicleName.trim().isEmpty()
+                ? vehicleName.trim()
+                : macAddress;
+
+        String notificationTitle = "⚠️ Low Battery: " + targetLabel;
+        String contentText = String.format(Locale.getDefault(), "Voltage seen: %.2fV", voltage);
+
+        Builder childBuilder = new Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(notificationTitle)
+                .setContentText(contentText)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .setGroup(groupKey)
+                .setPriority(PRIORITY_HIGH);
+
+        int notificationId = macAddress.toUpperCase(Locale.ROOT).hashCode();
+        notificationManager.notify(notificationId, childBuilder.build());
+
+        Builder summaryBuilder = new Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("Wireless Start Alerts")
+                .setContentText("Battery and vehicle alerts")
+                .setContentIntent(pendingIntent)
+                .setGroup(groupKey)
+                .setGroupSummary(true)
+                .setAutoCancel(true)
+                .setPriority(PRIORITY_HIGH);
 
         notificationManager.notify(summaryNotificationId, summaryBuilder.build());
     }

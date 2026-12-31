@@ -11,6 +11,7 @@ public record ActionResultPayload(
         @NonNull String command,
         @NonNull String status,
         @NonNull String vehicleId,
+        @Nullable String vehicleMac,
         @Nullable String vehicleName,
         CommandSource commandSource
         ) {

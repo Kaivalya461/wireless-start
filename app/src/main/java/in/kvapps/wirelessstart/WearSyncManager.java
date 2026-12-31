@@ -21,13 +21,16 @@ import in.kvapps.wirelessstart.ble.VehicleEventRepository;
 import in.kvapps.wirelessstart.data.PreferenceManager;
 import in.kvapps.wirelessstart.dto.VehicleEventData;
 import in.kvapps.wirelessstart.enums.VehicleEventType;
+import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.repository.CommandEventRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
+import in.kvapps.wirelessstart.shared.constant.VehicleSettingConstants;
 import in.kvapps.wirelessstart.shared.enums.CommandSource;
 import in.kvapps.wirelessstart.shared.enums.VehicleNearbyEvent;
 import in.kvapps.wirelessstart.shared.model.ActionResultPayload;
 import in.kvapps.wirelessstart.shared.model.VehicleNearbyPayload;
 import in.kvapps.wirelessstart.util.FeedbackUtils;
+import in.kvapps.wirelessstart.util.VehicleUtils;
 import in.kvapps.wirelessstart.util.WearSyncUtils;
 
 @Singleton
@@ -71,21 +74,21 @@ public class WearSyncManager implements VehicleEventRepository.VehicleEventListe
                 // Do Nothing
                 break;
             case READY_FOR_CONTROL:
-                WearSyncUtils.syncConnComplicationState(context, true, CONNECTED.getDisplayName());
-                sendVehicleEventToWatchAsync(
+                syncVehicleConnectionStateAsync(
                         macAddress,
+                        true,
+                        CONNECTED.getDisplayName(),
                         VehicleNearbyEvent.READY,
-                        vehicleEventData != null ? vehicleEventData.getRssi() : 0,
-                        true
+                        vehicleEventData != null ? vehicleEventData.getRssi() : 0
                 );
                 break;
             case LINK_LOSS_DISCONNECT:
-                WearSyncUtils.syncConnComplicationState(context, false, DISCONNECTED.getDisplayName());
-                sendVehicleEventToWatchAsync(
+                syncVehicleConnectionStateAsync(
                         macAddress,
+                        false,
+                        DISCONNECTED.getDisplayName(),
                         VehicleNearbyEvent.DISCONNECT,
-                        vehicleEventData != null ? vehicleEventData.getRssi() : 0,
-                        false
+                        vehicleEventData != null ? vehicleEventData.getRssi() : 0
                 );
                 break;
             case ENTERED_NEARBY:
@@ -102,6 +105,79 @@ public class WearSyncManager implements VehicleEventRepository.VehicleEventListe
                         VehicleNearbyEvent.EXITED_NEARBY,
                         vehicleEventData != null ? vehicleEventData.getRssi() : 0,
                         vehicleEventData != null && vehicleEventData.isConnected()
+                );
+                break;
+
+            case VEHICLE_ENABLED:
+            case VEHICLE_DISABLED:
+                if (vehicleRepository == null || macAddress == null) {
+                    Log.e(TAG, "Cannot sync vehicle active state: missing "
+                            + (vehicleRepository == null ? "vehicleRepository" : "macAddress")
+                            + " | event=" + vehicleEventType);
+                    return;
+                }
+                vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
+                    if (vehicle == null) {
+                        Log.e(TAG, "Cannot sync vehicle active state: missing vehicle for macAdd:" + macAddress);
+                        return;
+                    }
+
+                    String resolvedName = vehicle.getName() != null && !vehicle.getName().trim().isEmpty()
+                            ? vehicle.getName().trim()
+                            : VehicleSettingConstants.DEFAULT_VEHICLE_NAME;
+
+                    WearSyncUtils.syncVehicleState(
+                            context,
+                            macAddress,
+                            false,
+                            "Unknown",
+                            resolvedName,
+                            vehicle.isActive(),
+                            null
+                    );
+                });
+                break;
+
+            case VEHICLE_ADDED:
+                if (vehicleRepository == null || macAddress == null) {
+                    Log.e(TAG, "Cannot handle VEHICLE_ADDED: missing "
+                            + (vehicleRepository == null ? "vehicleRepository" : "macAddress"));
+                    return;
+                }
+                vehicleRepository.getVehicleWithSettingsAsync(macAddress, vehicleWithSettings -> {
+                    Vehicle vehicle = vehicleWithSettings != null ? vehicleWithSettings.getVehicle() : null;
+                    if (vehicle == null) {
+                        Log.e(TAG, "Vehicle not found in repository for VEHICLE_ADDED MAC: " + macAddress);
+                        return;
+                    }
+
+                    String controlType = VehicleUtils.resolveControlType(vehicleWithSettings);
+                    Log.i(TAG, "Vehicle added for MAC: " + macAddress + " | controlType: " + controlType);
+                    WearSyncUtils.syncVehicleState(
+                            context,
+                            macAddress,
+                            false,
+                            DISCONNECTED.getDisplayName(),
+                            VehicleUtils.resolveVehicleName(vehicle.getName()),
+                            vehicle.isActive(),
+                            controlType
+                    );
+                });
+                break;
+
+            case VEHICLE_DELETED:
+                if (macAddress == null) {
+                    Log.e(TAG, "Cannot sync VEHICLE_DELETED: missing macAddress");
+                    return;
+                }
+                WearSyncUtils.syncVehicleState(
+                        context,
+                        macAddress,
+                        false,
+                        "Unknown",
+                        "DeletedVehicle",
+                        false,
+                        null
                 );
                 break;
         }
@@ -127,28 +203,56 @@ public class WearSyncManager implements VehicleEventRepository.VehicleEventListe
         }
     }
 
+    private void syncVehicleConnectionStateAsync(@Nullable String macAddress,
+                                                 boolean isConnected,
+                                                 String statusText,
+                                                 @NonNull VehicleNearbyEvent vehicleNearbyEventType,
+                                                 int rssi) {
+        if (vehicleRepository == null || macAddress == null) {
+            Log.e(TAG, "Cannot sync vehicle connection state: missing "
+                    + (vehicleRepository == null ? "vehicleRepository" : "macAddress")
+                    + " | vehicleNearbyEventType=" + vehicleNearbyEventType
+                    + " | isConnected=" + isConnected);
+            return;
+        }
+
+        WearSyncUtils.syncVehicleConnectionState(
+                context,
+                macAddress,
+                isConnected,
+                statusText
+        );
+
+        VehicleNearbyPayload payload = new VehicleNearbyPayload(
+                macAddress,
+                vehicleNearbyEventType,
+                rssi,
+                isConnected
+        );
+
+        FeedbackUtils.sendVehicleNearbyToWatch(context, payload);
+    }
+
     private void sendVehicleEventToWatchAsync(@Nullable String macAddress,
                                               @NonNull VehicleNearbyEvent event,
                                               int rssi,
                                               boolean isConnected) {
         if (vehicleRepository == null || macAddress == null) {
+            Log.e(TAG, "Cannot send vehicle nearby event: missing "
+                    + (vehicleRepository == null ? "vehicleRepository" : "macAddress")
+                    + " | event=" + event
+                    + " | isConnected=" + isConnected);
             return;
         }
 
-        vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
-            String vehicleId = vehicle != null ? vehicle.getId() : "";
-            String vehicleName = vehicle != null ? vehicle.getName() : macAddress;
+        VehicleNearbyPayload payload = new VehicleNearbyPayload(
+                macAddress,
+                event,
+                rssi,
+                isConnected
+        );
 
-            VehicleNearbyPayload payload = new VehicleNearbyPayload(
-                    vehicleId,
-                    vehicleName,
-                    event,
-                    rssi,
-                    isConnected
-            );
-
-            FeedbackUtils.sendVehicleNearbyToWatch(context, payload);
-        });
+        FeedbackUtils.sendVehicleNearbyToWatch(context, payload);
     }
 
     private void sendActionResponseToWatchAsync(@NonNull String macAddress,
@@ -162,8 +266,17 @@ public class WearSyncManager implements VehicleEventRepository.VehicleEventListe
         }
 
         vehicleRepository.getVehicleByMacAsync(macAddress, vehicle -> {
-            String vehicleId = vehicle != null ? vehicle.getId() : "";
-            String vehicleName = vehicle != null ? vehicle.getName() : macAddress;
+            if (vehicle == null) {
+                Log.e(TAG, "Vehicle not found in repository for MAC: " + macAddress
+                        + " | command=" + command
+                        + " | result=" + result);
+                return;
+            }
+
+            String vehicleId = vehicle.getId();
+            String vehicleName = vehicle.getName() != null && !vehicle.getName().trim().isEmpty()
+                    ? vehicle.getName().trim()
+                    : VehicleSettingConstants.DEFAULT_VEHICLE_NAME;
 
             ActionResultPayload payload = new ActionResultPayload(
                     commandLogId,
@@ -171,6 +284,7 @@ public class WearSyncManager implements VehicleEventRepository.VehicleEventListe
                     command,
                     result,
                     vehicleId,
+                    vehicle.getMacAddress(),
                     vehicleName,
                     commandSource
             );

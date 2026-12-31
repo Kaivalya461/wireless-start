@@ -48,7 +48,7 @@ import in.kvapps.wirelessstart.domain.DeviceProtocolHandler;
 import in.kvapps.wirelessstart.dto.CmdExecResultData;
 import in.kvapps.wirelessstart.dto.CmdRequestDto;
 import in.kvapps.wirelessstart.enums.AuthRole;
-import in.kvapps.wirelessstart.enums.CommandActionType;
+import in.kvapps.wirelessstart.shared.enums.CommandActionType;
 import in.kvapps.wirelessstart.enums.ConnectionState;
 import in.kvapps.wirelessstart.helper.OwnerAvatarHelper;
 import in.kvapps.wirelessstart.model.Vehicle;
@@ -64,7 +64,7 @@ import in.kvapps.wirelessstart.util.FeedbackUtils;
 import in.kvapps.wirelessstart.util.PermissionUtils;
 
 @AndroidEntryPoint
-public class MainActivity extends AppCompatActivity implements BleManager.BleListener, VehicleUiConnectionManager.ConnectionLifecycleListener {
+public class MainActivity extends AppCompatActivity implements VehicleUiConnectionManager.ConnectionLifecycleListener {
     private static final String TAG = Constants.PHONE_MAIN_ACTIVITY_TAG;
 
     // UI Controls
@@ -153,10 +153,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     private void initDependencies() {
         dbHelper = new VoltageDbHelper(this);
         isTelemetryEnabled = preferenceManager.isTelemetryEnabled();
-
-        if (bleManager != null) {
-            bleManager.setListener(this);
-        }
 
         deviceProtocolHandler.setListener(getDPHListener());
 
@@ -253,9 +249,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
         connectionManager.register();
         deviceProtocolHandler.setListener(getDPHListener());
 
-        if (bleManager != null) {
-            bleManager.setListener(this);
-        }
         loadStoredLogsForToday();
 
         if (preferenceManager != null && bleManager != null) {
@@ -278,10 +271,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
         super.onDestroy();
         backgroundExecutor.shutdown();
         if (dbHelper != null) dbHelper.close();
-
-        if (bleManager != null) {
-            bleManager.setListener(null);
-        }
     }
 
     @Override
@@ -295,11 +284,6 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
             txtLog.append(styledLog);
             if (scrollLog != null) scrollLog.post(() -> scrollLog.fullScroll(View.FOCUS_DOWN));
         });
-    }
-
-    @Override
-    public void onDataReceived(String macAddress, byte[] rawData) {
-        if (deviceProtocolHandler != null) deviceProtocolHandler.parseIncomingData(macAddress, rawData);
     }
 
     // --- Actions & Helpers ---
@@ -351,7 +335,8 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
         onLog((isWatch ? "[WATCH RX] " : "") + "Command: " + resultPayload.getExecutedCommand() + " | " + resultPayload.getResult() + " | TimeTaken: " + resultPayload.getTimeTaken() + "ms");
 
         if (isWatch) {
-            FeedbackUtils.sendCmdResultAckToWatch(this, resultPayload.getResult());
+            // isWatch is always false
+//            FeedbackUtils.sendCmdResultAckToWatch(this, resultPayload.getResult());
         } else if (Constants.COMMAND_SUCCESS.equals(resultPayload.getResult())) {
             FeedbackUtils.triggerDoubleVibrate(this);
         }
@@ -486,9 +471,17 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
     }
 
     private void showAboutDialog() {
+        String credits = "App Version: " + BuildConfig.VERSION_NAME
+                + "\n\nLauncher Icon by Satawat Anukul"
+                + "\n\n3D Model Image:"
+                + "\n\"2022 Hyundai i20 Asta\" by Ddiaz Design"
+                + "\nLicense: CC BY-NC-SA 4.0"
+                + "\nhttps://creativecommons.org/licenses/by-nc-sa/4.0/"
+                + "\nModified: Cropped/resized for app UI.";
+
         new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle("About & Credits")
-                .setMessage("App Version: " + BuildConfig.VERSION_NAME + "\n\nLauncher Icon by Satawat Anukul")
+                .setMessage(credits)
                 .setPositiveButton("OK", (d, w) -> d.dismiss())
                 .show();
     }
@@ -507,16 +500,8 @@ public class MainActivity extends AppCompatActivity implements BleManager.BleLis
             new DeviceProtocolHandler.ProtocolListener() {
                 @Override
                 public void onVoltageReady(String mac, float voltage) {
-                    if (!isTelemetryEnabled || mac == null) return;
-                    long now = System.currentTimeMillis();
+                    if (!isTelemetryEnabled || mac == null || !isAppInForeground) return;
 
-                    backgroundExecutor.execute(() -> {
-                        if (dbHelper != null) {
-                            dbHelper.insertReading(mac, now, voltage);
-                        }
-                    });
-
-                    if (!isAppInForeground) return;
                     runOnUiThread(() -> {
                         if (isFinishing() || isDestroyed()) return;
                         List<VehicleWithSettings> currentList = vehicleAdapter.getCurrentList();

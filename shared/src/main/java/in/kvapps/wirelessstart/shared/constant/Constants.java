@@ -30,6 +30,7 @@ public class Constants {
     public static final String COMMAND_SYSTEM_FAILURE = "System_Failure";
     public static final String COMMAND_INITIATED = "Initiated";
     public static final String COMMAND_CONN_TIMED_OUT = "Conn_Timed_Out";
+    public static final String COMMAND_OUT_OF_RANGE = "Out_Of_Range";
 
     // Target Device CONNECTION STATUS Types
     public static final String TARGET_DEVICE_CONNECTED = "TARGET_DEVICE_CONNECTED";

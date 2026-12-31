@@ -1,34 +1,31 @@
 package in.kvapps.wirelessstart.shared.model;
 
+import androidx.annotation.NonNull;
+
 import in.kvapps.wirelessstart.shared.enums.VehicleNearbyEvent;
 
 public class VehicleNearbyPayload {
-    private final String vehicleId;
-    private final String vehicleName;
+    @NonNull
+    private final String vehicleMac;
     private final VehicleNearbyEvent event;
     private final int rssi;
     private final boolean isConnected;
     private final long timestamp;
 
-    public VehicleNearbyPayload(String vehicleId,
-                                String vehicleName,
+    public VehicleNearbyPayload(@NonNull String vehicleMac,
                                 VehicleNearbyEvent event,
                                 int rssi,
                                 boolean isConnected) {
-        this.vehicleId = vehicleId;
-        this.vehicleName = vehicleName;
+        this.vehicleMac = vehicleMac;
         this.event = event;
         this.rssi = rssi;
         this.isConnected = isConnected;
         this.timestamp = System.currentTimeMillis();
     }
 
-    public String getVehicleId() {
-        return vehicleId;
-    }
-
-    public String getVehicleName() {
-        return vehicleName;
+    @NonNull
+    public String getVehicleMac() {
+        return vehicleMac;
     }
 
     public VehicleNearbyEvent getEvent() {

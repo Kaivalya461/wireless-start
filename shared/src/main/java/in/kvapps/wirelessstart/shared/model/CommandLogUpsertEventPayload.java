@@ -5,7 +5,7 @@ import androidx.annotation.Nullable;
 
 public record CommandLogUpsertEventPayload(
         long commandLogId,
-        @Nullable String vehicleId,
+        @Nullable String vehicleId, // TODO: Update to VehicleMac
         Long timeTaken
 ) {
 }

@@ -1,5 +1,9 @@
 package in.kvapps.wirelessstart;
 
+import static in.kvapps.wirelessstart.enums.VehicleEventType.POWER_RELAY_STATE_EVENT;
+import static in.kvapps.wirelessstart.enums.VehicleEventType.VEHICLE_DISABLED;
+import static in.kvapps.wirelessstart.enums.VehicleEventType.VEHICLE_ENABLED;
+
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -38,14 +42,17 @@ import javax.inject.Inject;
 
 import dagger.hilt.android.AndroidEntryPoint;
 import in.kvapps.wirelessstart.adapter.AccountAccessAdapter;
+import in.kvapps.wirelessstart.ble.BackgroundVehicleEventManager;
 import in.kvapps.wirelessstart.ble.BleDeviceSession;
 import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.ble.ConfigScanHelper;
 import in.kvapps.wirelessstart.ble.ConnectionStateRepository;
+import in.kvapps.wirelessstart.ble.VehicleEventRepository;
 import in.kvapps.wirelessstart.ble.security.BleAuthCoordinator;
 import in.kvapps.wirelessstart.ble.security.OwnerClaimManager;
 import in.kvapps.wirelessstart.ble.security.TrustedUserProvisionManager;
 import in.kvapps.wirelessstart.ble.security.TrustedUserStore;
+import in.kvapps.wirelessstart.dto.VehicleEventData;
 import in.kvapps.wirelessstart.enums.AuthRole;
 import in.kvapps.wirelessstart.helper.AddTrustedUserBottomSheet;
 import in.kvapps.wirelessstart.helper.AddVehicleModeBottomSheet;
@@ -85,6 +92,7 @@ public class AccountAccessActivity extends AppCompatActivity {
     @Inject TrustedUserProvisionManager trustedUserProvisionManager;
     @Inject TrustedInviteRepository trustedInviteRepository;
     @Inject BleAuthCoordinator bleAuthCoordinator;
+    @Inject BackgroundVehicleEventManager backgroundVehicleEventManager;
 
     private View layoutSignUpState, layoutAuthenticatedState, barNoInternet;
     private ImageView imgOwnerAvatarIcon;
@@ -617,17 +625,17 @@ public class AccountAccessActivity extends AppCompatActivity {
             dbVehicle.setActive(isActive);
             vehicleRepository.setVehicleActive(dbVehicle.getId(), isActive);
 
+            var vehicleConnected = bleManager.isConnected(dbVehicle.getMacAddress());
             if (!isActive) {
-                if (dbVehicle.getMacAddress() != null && bleManager != null) {
+                if (dbVehicle.getMacAddress() != null && bleManager != null && vehicleConnected) {
                     bleManager.disconnect(dbVehicle.getMacAddress());
                 }
             }
 
+            var eventType = isActive ? VEHICLE_ENABLED : VEHICLE_DISABLED;
+            VehicleEventRepository.getInstance().emitEvent(dbVehicle.getMacAddress(), eventType);
             mainHandler.post(() -> {
                 if (!isActivityAlive()) return;
-                if (isActive && bleManager != null) {
-                    bleManager.refreshVehiclesScan();
-                }
                 showToast(isActive
                         ? item.vehicleName() + " enabled"
                         : item.vehicleName() + " disabled");

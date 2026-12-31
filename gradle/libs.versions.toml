@@ -23,6 +23,7 @@ firebaseFirestore = "27.2.0"
 recyclerview = "1.4.0"
 annotations = "15.0"
 annotationJvm = "1.11.0"
+viewpager2 = "1.1.0"
 
 [libraries]
 androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "roomRuntime" }
@@ -52,6 +53,7 @@ google-firebase-firestore = { group = "com.google.firebase", name = "firebase-fi
 androidx-recyclerview = { group = "androidx.recyclerview", name = "recyclerview", version.ref = "recyclerview" }
 annotations = { group = "org.jetbrains", name = "annotations", version.ref = "annotations" }
 androidx-annotation-jvm = { group = "androidx.annotation", name = "annotation-jvm", version.ref = "annotationJvm" }
+androidx-viewpager2 = { group = "androidx.viewpager2", name = "viewpager2", version.ref = "viewpager2" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -23,7 +23,7 @@ import in.kvapps.wirelessstart.BuildConfig;
 import in.kvapps.wirelessstart.db.AppDatabase;
 import in.kvapps.wirelessstart.dto.VehicleInitialConfigDto;
 import in.kvapps.wirelessstart.dto.VehicleSettingsFirestoreDto;
-import in.kvapps.wirelessstart.enums.VehicleControlType;
+import in.kvapps.wirelessstart.shared.enums.VehicleControlType;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleSettings;
 import in.kvapps.wirelessstart.model.VehicleWithSettings;
@@ -431,5 +431,16 @@ public class VehicleRepository {
         });
 
         return vehicleId;
+    }
+
+    public void getVehicleWithSettingsAsync(@Nullable String macAddress, @NonNull Callback<VehicleWithSettings> callback) {
+        dbExecutor.execute(() -> postResult(callback, getVehicleWithSettingsByMac(macAddress)));
+    }
+
+    @Nullable
+    public VehicleWithSettings getVehicleWithSettingsByMac(@Nullable String macAddress) {
+        if (macAddress == null) return null;
+
+        return db.vehicleDao().getVehicleWithSettingsByMac(macAddress);
     }
 }

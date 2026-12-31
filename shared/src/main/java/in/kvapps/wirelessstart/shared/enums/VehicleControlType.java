@@ -1,8 +1,9 @@
-package in.kvapps.wirelessstart.enums;
+package in.kvapps.wirelessstart.shared.enums;
 
 public enum VehicleControlType {
     START_STOP("START", "STOP", null),
-    LOCK_UNLOCK("UNLOCK", "LOCK", "PWR"); // Or whatever command prefix your power action uses
+    LOCK_UNLOCK("UNLOCK", "LOCK", "PWR"),
+    UNKNOWN(null, null, null);
 
     private final String primaryActionText;
     private final String secondaryActionText;

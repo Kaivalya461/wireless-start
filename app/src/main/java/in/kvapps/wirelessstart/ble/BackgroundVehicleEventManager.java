@@ -13,6 +13,7 @@ import javax.inject.Singleton;
 
 import dagger.hilt.android.qualifiers.ApplicationContext;
 import in.kvapps.wirelessstart.data.PreferenceManager;
+import in.kvapps.wirelessstart.domain.VehicleVoltageManager;
 import in.kvapps.wirelessstart.dto.VehicleEventData;
 import in.kvapps.wirelessstart.enums.VehicleEventType;
 import in.kvapps.wirelessstart.model.Vehicle;
@@ -26,16 +27,19 @@ public class BackgroundVehicleEventManager implements VehicleEventRepository.Veh
     private final BleManager bleManager;
     private final VehicleRepository vehicleRepository;
     private final PreferenceManager preferenceManager;
+    private final VehicleVoltageManager vehicleVoltageManager;
 
     @Inject
     public BackgroundVehicleEventManager(@ApplicationContext Context context,
                                          BleManager bleManager,
                                          VehicleRepository vehicleRepository,
-                                         PreferenceManager preferenceManager) {
+                                         PreferenceManager preferenceManager,
+                                         VehicleVoltageManager vehicleVoltageManager) {
         this.context = context.getApplicationContext();
         this.bleManager = bleManager;
         this.vehicleRepository = vehicleRepository;
         this.preferenceManager = preferenceManager;
+        this.vehicleVoltageManager = vehicleVoltageManager;
         // Register permanently at the application level
         VehicleEventRepository.getInstance().addListener(this);
     }
@@ -71,7 +75,9 @@ public class BackgroundVehicleEventManager implements VehicleEventRepository.Veh
                 break;
 
             case LINK_LOSS_DISCONNECT:
-                // Do Nothing
+                if (vehicleVoltageManager != null) {
+                    vehicleVoltageManager.flush(macAddress);
+                }
                 break;
 
             case CONNECTION_SUCCESS:
@@ -86,10 +92,25 @@ public class BackgroundVehicleEventManager implements VehicleEventRepository.Veh
                 String vehicleName = vehicle.getName() != null ? vehicle.getName() : macAddress;
                 Log.w(TAG, "Force disconnecting [" + vehicleName + "] due to persistent low RSSI threshold breach.");
 
+                if (vehicleVoltageManager != null) {
+                    vehicleVoltageManager.flush(macAddress);
+                }
+
                 // Command BleManager to drop the gatt connection cleanly
                 if (bleManager != null && macAddress != null) {
                     bleManager.disconnect(macAddress);
                 }
+                break;
+
+            case VEHICLE_ENABLED:
+                if (bleManager != null) {
+                    bleManager.refreshVehiclesScan();
+                }
+                break;
+
+            case VEHICLE_DISABLED:
+            case VEHICLE_DELETED:
+                // Do Nothing
                 break;
 
             default:
@@ -107,13 +128,17 @@ public class BackgroundVehicleEventManager implements VehicleEventRepository.Veh
             boolean savedTelemetryState = preferenceManager != null && preferenceManager.isTelemetryEnabled();
             boolean savedFailSafeState = preferenceManager != null && preferenceManager.isFailSafeEnabled();
 
+            Log.i(TAG, "startOnConnectInitSequenceOld triggered");
             session.syncInitializationSequence(
                     session::sendAutoTimeSync,
                     () -> session.requestPowerState(),
                     () -> session.syncTelemetryState(savedTelemetryState),
                     () -> session.syncFailSafeState(savedFailSafeState),
                     () -> session.requestScheduleFromEsp32(),
-                    () -> VehicleEventRepository.getInstance().emitEvent(macAddress, READY_FOR_CONTROL)
+                    () -> {
+                        Log.i(TAG, "READY_FOR_CONTROL triggered");
+                        VehicleEventRepository.getInstance().emitEvent(macAddress, READY_FOR_CONTROL);
+                    }
             );
         }
     }

@@ -1,69 +1,146 @@
 package in.kvapps.wirelessstart.wear;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.widget.Button;
+import android.view.View;
+import android.widget.ImageView;
 import android.widget.Toast;
 
+import androidx.activity.ComponentActivity;
+import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.lifecycle.ViewModelProvider;
+import androidx.viewpager2.widget.ViewPager2;
 
-import in.kvapps.wirelessstart.shared.constant.Constants;
-import in.kvapps.wirelessstart.wear.util.ActionUtil;
+import in.kvapps.wirelessstart.wear.adapter.VehiclesPagerAdapter;
+import in.kvapps.wirelessstart.wear.viewmodel.MainViewModel;
 
-public class MainActivity extends Activity {
+public class MainActivity extends ComponentActivity {
 
-    private Button btnStart, btnStop, btnOpenScheduler;
-    private final Handler cooldownHandler = new Handler(Looper.getMainLooper());
-    private static final long STARTER_COOLDOWN_MS = 1000; // 1 second safety cooldown
+    private static volatile boolean mainActivityInForeground = false;
+
+    private ViewPager2 vehiclePager;
+    private ImageView tvVehicleNavLeft, tvVehicleNavRight;
+    private MainViewModel viewModel;
+    private VehiclesPagerAdapter vehiclesAdapter;
+    private int vehicleCount = 0;
     private static final int NOTIFICATION_PERMISSION_CODE = 101;
+
+    public static boolean isMainActivityInForeground() {
+        return mainActivityInForeground;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        btnStart = findViewById(R.id.btn_wear_start);
-        btnStop = findViewById(R.id.btn_wear_stop);
-        btnOpenScheduler = findViewById(R.id.btn_open_scheduler);
+        viewModel = new ViewModelProvider(this).get(MainViewModel.class);
+        vehiclePager = findViewById(R.id.pager_vehicles);
+        vehiclePager.setOrientation(ViewPager2.ORIENTATION_HORIZONTAL);
+        tvVehicleNavLeft = findViewById(R.id.tv_vehicle_nav_left);
+        tvVehicleNavRight = findViewById(R.id.tv_vehicle_nav_right);
 
-        btnStart.setOnClickListener(v -> handleStartAction());
-        btnStop.setOnClickListener(v -> handleStopAction());
-        btnOpenScheduler.setOnClickListener(v -> {
-            startActivity(new Intent(MainActivity.this, WearScheduleActivity.class));
+        vehiclesAdapter = new VehiclesPagerAdapter(
+                this,
+                viewModel.getStartCoolingDownKeys(),
+                viewModel.getStopCoolingDownKeys(),
+                new VehiclesPagerAdapter.Listener() {
+                    @Override
+                    public void onFlipFlopAction(@NonNull String vehicleMac) {
+                        viewModel.handleFlipFlopAction(vehicleMac);
+                    }
+
+                    @Override
+                    public void onStartAction(@NonNull String vehicleMac) {
+                        viewModel.handleStartAction(vehicleMac);
+                    }
+
+                    @Override
+                    public void onStopAction(@NonNull String vehicleMac) {
+                        viewModel.handleStopAction(vehicleMac);
+                    }
+
+                    @Override
+                    public void onOpenScheduler(@NonNull String vehicleMac) {
+                        Intent schedulerIntent = new Intent(MainActivity.this, WearScheduleActivity.class);
+                        schedulerIntent.putExtra(PhoneMessageListenerService.EXTRA_VEHICLE_MAC, vehicleMac);
+                        startActivity(schedulerIntent);
+                    }
+                }
+        );
+        vehiclePager.setAdapter(vehiclesAdapter);
+
+        if (tvVehicleNavLeft != null) {
+            tvVehicleNavLeft.setOnClickListener(v -> {
+                int current = vehiclePager.getCurrentItem();
+                if (current > 0) {
+                    vehiclePager.setCurrentItem(current - 1, true);
+                }
+            });
+        }
+
+        if (tvVehicleNavRight != null) {
+            tvVehicleNavRight.setOnClickListener(v -> {
+                int current = vehiclePager.getCurrentItem();
+                if (current < vehicleCount - 1) {
+                    vehiclePager.setCurrentItem(current + 1, true);
+                }
+            });
+        }
+
+        vehiclePager.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
+            @Override
+            public void onPageSelected(int position) {
+                super.onPageSelected(position);
+                updateVehicleNavIndicators(position, vehicleCount);
+            }
+        });
+
+        viewModel.getActiveVehicles().observe(this, vehicles -> {
+            if (vehicles != null) {
+                vehicleCount = vehicles.size();
+                vehiclesAdapter.setVehicles(vehicles);
+                int clampedIndex = vehicleCount > 0
+                        ? Math.min(vehiclePager.getCurrentItem(), vehicleCount - 1)
+                        : 0;
+                updateVehicleNavIndicators(clampedIndex, vehicleCount);
+            }
         });
 
         // Check and request notification permission for Android 13+
         checkNotificationPermission();
     }
 
-    private void handleStartAction() {
-        ActionUtil.transmitActionToPhone(this, Constants.START_PATH, "Cranking Engine...", null);
-
-        btnStart.setEnabled(false);
-        btnStart.setAlpha(0.5f);
-
-        cooldownHandler.postDelayed(() -> {
-            btnStart.setEnabled(true);
-            btnStart.setAlpha(1.0f);
-        }, STARTER_COOLDOWN_MS);
+    private void updateVehicleNavIndicators(int currentPosition, int totalCount) {
+        if (tvVehicleNavLeft == null || tvVehicleNavRight == null) {
+            return;
+        }
+        if (totalCount <= 1) {
+            tvVehicleNavLeft.setVisibility(View.GONE);
+            tvVehicleNavRight.setVisibility(View.GONE);
+            return;
+        }
+        tvVehicleNavLeft.setVisibility(currentPosition > 0 ? View.VISIBLE : View.GONE);
+        tvVehicleNavRight.setVisibility(currentPosition < totalCount - 1 ? View.VISIBLE : View.GONE);
     }
 
-    private void handleStopAction() {
-        ActionUtil.transmitActionToPhone(this, ActionUtil.STOP_PATH, "Killing Engine...", null);
+    @Override
+    protected void onResume() {
+        super.onResume();
+        mainActivityInForeground = true;
+        if (vehiclesAdapter != null) {
+            vehiclesAdapter.notifyDataSetChanged();
+        }
+    }
 
-        btnStop.setEnabled(false);
-        btnStop.setAlpha(0.5f);
-
-        cooldownHandler.postDelayed(() -> {
-            btnStop.setEnabled(true);
-            btnStop.setAlpha(1.0f);
-        }, 1000);
+    @Override
+    protected void onPause() {
+        super.onPause();
+        mainActivityInForeground = false;
     }
 
     private void checkNotificationPermission() {
@@ -91,11 +168,5 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "Notifications are disabled. You won't see status updates.", Toast.LENGTH_LONG).show();
             }
         }
-    }
-
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        cooldownHandler.removeCallbacksAndMessages(null);
     }
 }

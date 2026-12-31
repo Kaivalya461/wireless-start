@@ -11,7 +11,7 @@ import java.util.Optional;
 import in.kvapps.wirelessstart.ble.ConnectionStateRepository;
 import in.kvapps.wirelessstart.dto.VehicleInitialConfigDto;
 import in.kvapps.wirelessstart.enums.ConnectionState;
-import in.kvapps.wirelessstart.enums.VehicleControlType;
+import in.kvapps.wirelessstart.shared.enums.VehicleControlType;
 import in.kvapps.wirelessstart.enums.VehicleEventType;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleSettings;
@@ -135,5 +135,16 @@ public class VehicleUtils {
                 powerSwitchEn,
                 supportsAck
         );
+    }
+
+    @NonNull
+    public static String resolveControlType(@Nullable VehicleWithSettings vehicleWithSettings) {
+        if (vehicleWithSettings != null && vehicleWithSettings.getVehicleSettings() != null) {
+            String type = vehicleWithSettings.getVehicleSettings().getControlType();
+            if (!type.trim().isEmpty()) {
+                return type.trim();
+            }
+        }
+        return VehicleSettingConstants.DEFAULT_CONTROL_TYPE;
     }
 }

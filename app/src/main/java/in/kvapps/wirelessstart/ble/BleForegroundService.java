@@ -332,7 +332,6 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
         cancelWatchdogAlarm();
 
         if (bleManager != null) {
-            bleManager.setListener(null);
             bleManager.release();
         }
 
@@ -438,10 +437,6 @@ public class BleForegroundService extends Service implements ConnectionStateRepo
         cancelWatchdogAlarm();
         ConnectionStateRepository.getInstance().removeListener(this);
         serviceExecutor.shutdown();
-
-        if (bleManager != null) {
-            bleManager.setListener(null);
-        }
     }
 
     @Nullable

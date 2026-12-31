@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import in.kvapps.wirelessstart.ble.VehicleEventRepository;
 import in.kvapps.wirelessstart.ble.security.OwnerClaimCallback;
 import in.kvapps.wirelessstart.ble.security.OwnerClaimManager;
 import in.kvapps.wirelessstart.ble.security.ProvisionedSlotResult;
@@ -35,6 +36,7 @@ import in.kvapps.wirelessstart.dto.VehicleInitialConfigDto;
 import in.kvapps.wirelessstart.dto.VehicleSettingsFirestoreDto;
 import in.kvapps.wirelessstart.dto.VehicleWithSettingsFirestoreDto;
 import in.kvapps.wirelessstart.enums.AuthRole;
+import in.kvapps.wirelessstart.enums.VehicleEventType;
 import in.kvapps.wirelessstart.model.AccountAccessEntity;
 import in.kvapps.wirelessstart.model.TrustedInviteEntity;
 import in.kvapps.wirelessstart.model.Vehicle;
@@ -396,6 +398,9 @@ public class VehicleOnboardingHelper {
                                 return;
                             }
 
+                            VehicleEventRepository.getInstance()
+                                    .emitEvent(mac, VehicleEventType.VEHICLE_ADDED);
+
                             Log.i(TAG, "insertNewRestoredVehicles -> savedVehicleId: " + savedVehicleId);
                             persistAccessDetails(
                                     savedVehicleId,
@@ -501,6 +506,9 @@ public class VehicleOnboardingHelper {
                         }
                         return;
                     }
+
+                    VehicleEventRepository.getInstance()
+                            .emitEvent(mac, VehicleEventType.VEHICLE_ADDED);
 
                     bgExecutor.execute(() -> {
                         persistClaimedVehicleAccess(newVehicleId, slotResult, currentUserEmail, ownerEmail, authRole);

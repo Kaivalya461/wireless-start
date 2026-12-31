@@ -149,4 +149,13 @@ public class ThresholdCoordinator {
             pendingDisconnectLookups.remove(macAddress);
         }
     }
+
+    public Integer getOrRequestConnectThreshold(String macAddress) {
+        Integer cached = connectCache.get(macAddress);
+        if (cached != null) {
+            return cached;
+        }
+        requestConnectAsync(macAddress);
+        return null;
+    }
 }

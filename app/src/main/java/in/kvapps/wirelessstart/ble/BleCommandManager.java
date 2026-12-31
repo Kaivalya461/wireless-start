@@ -19,11 +19,10 @@ import in.kvapps.wirelessstart.dto.CmdRequestDto;
 import in.kvapps.wirelessstart.dto.VehicleEventData;
 import in.kvapps.wirelessstart.enums.AckStatus;
 import in.kvapps.wirelessstart.enums.BleCommand;
-import in.kvapps.wirelessstart.enums.CommandActionType;
+import in.kvapps.wirelessstart.shared.enums.CommandActionType;
 import in.kvapps.wirelessstart.enums.VehicleEventType;
 import in.kvapps.wirelessstart.model.Vehicle;
 import in.kvapps.wirelessstart.model.VehicleSettings;
-import in.kvapps.wirelessstart.model.VehicleWithSettings;
 import in.kvapps.wirelessstart.repository.CommandEventRepository;
 import in.kvapps.wirelessstart.repository.CommandLogsRepository;
 import in.kvapps.wirelessstart.repository.VehicleRepository;
@@ -187,6 +186,54 @@ public class BleCommandManager implements VehicleEventRepository.VehicleEventLis
         });
     }
 
+    // This function is used in case command is failed/unable to proceed even before triggering the sendCommand.
+    // This function ensures the failed events are also logged in CommandLog Repo which never reached till the sendCommand function.
+    public void logFailedCommand(@NonNull Vehicle vehicle,
+                                 @NonNull VehicleSettings vehicleSettings,
+                                 @NonNull CommandActionType actionType,
+                                 @NonNull String result,
+                                 long actionStartTime,
+                                 @NonNull CommandSource commandSource) {
+        if (vehicle.getMacAddress() == null || vehicle.getMacAddress().trim().isEmpty()) {
+            AppLogger.logToDatabaseAndLogcat(context, TAG, "[COMMAND] Cannot log failed command: missing vehicle MAC.");
+            return;
+        }
+
+        final String macAddress = vehicle.getMacAddress();
+        final long startTime = actionStartTime > 0 ? actionStartTime : System.currentTimeMillis();
+        final long timestamp = System.currentTimeMillis();
+        final long timeTaken = Math.max(0L, timestamp - startTime);
+
+        commandExecutor.execute(() -> {
+            String resolvedCommand = resolveCommandString(vehicleSettings, actionType, false);
+            if (resolvedCommand == null || resolvedCommand.trim().isEmpty()) {
+                AppLogger.logToDatabaseAndLogcat(context, TAG, "[COMMAND] Cannot log failed command: resolvedCommand is invalid");
+                return;
+            }
+
+            final String finalCommand = resolvedCommand;
+            commandLogsRepository.insertCommandLogAsync(
+                    macAddress,
+                    finalCommand,
+                    result,
+                    timestamp,
+                    timeTaken,
+                    commandLogId -> {
+                        if (commandEventRepository != null && commandLogId != null) {
+                            commandEventRepository.emitCommandEvent(
+                                    macAddress,
+                                    finalCommand,
+                                    result,
+                                    commandLogId,
+                                    startTime,
+                                    commandSource
+                            );
+                        }
+                    }
+            );
+        });
+    }
+
     private void finishSecurityCommand(@NonNull String macAddress,
                                        @NonNull BleCommand command,
                                        String result,
@@ -229,6 +276,7 @@ public class BleCommandManager implements VehicleEventRepository.VehicleEventLis
             case TERTIARY ->
                 // Resolves to PWR:ON / PWR:OFF
                     VehicleUtils.getVehicleTertiaryActionText(tertiaryState);
+            case UNKNOWN -> null;
         };
     }
 

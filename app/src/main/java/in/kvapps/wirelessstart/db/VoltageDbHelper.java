@@ -67,6 +67,27 @@ public class VoltageDbHelper extends SQLiteOpenHelper {
         db.insertWithOnConflict(TABLE_VOLTAGE, null, values, SQLiteDatabase.CONFLICT_REPLACE);
     }
 
+    public void insertReadings(List<VoltageEntry> entries) {
+        if (entries == null || entries.isEmpty()) return;
+
+        SQLiteDatabase db = this.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            ContentValues values = new ContentValues();
+            for (VoltageEntry entry : entries) {
+                if (entry == null || entry.getMacAddress() == null) continue;
+                values.clear();
+                values.put(COLUMN_MAC_ADDRESS, entry.getMacAddress());
+                values.put(COLUMN_TIMESTAMP, entry.getTimestamp());
+                values.put(COLUMN_VALUE, entry.getVoltage());
+                db.insertWithOnConflict(TABLE_VOLTAGE, null, values, SQLiteDatabase.CONFLICT_REPLACE);
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
     public List<VoltageEntry> getReadingsSince(long cutoffTimestamp) {
         List<VoltageEntry> list = new ArrayList<>();
         SQLiteDatabase db = this.getReadableDatabase();
@@ -74,14 +95,20 @@ public class VoltageDbHelper extends SQLiteOpenHelper {
         String query = "SELECT * FROM " + TABLE_VOLTAGE + " WHERE " + COLUMN_TIMESTAMP + " >= ? ORDER BY " + COLUMN_TIMESTAMP + " ASC";
         Cursor cursor = db.rawQuery(query, new String[]{String.valueOf(cutoffTimestamp)});
 
-        if (cursor.moveToFirst()) {
-            do {
-                long time = cursor.getLong(cursor.getColumnIndexOrThrow(COLUMN_TIMESTAMP));
-                float volt = cursor.getFloat(cursor.getColumnIndexOrThrow(COLUMN_VALUE));
-                list.add(new VoltageEntry(time, volt));
-            } while (cursor.moveToNext());
+        if (cursor != null) {
+            try {
+                if (cursor.moveToFirst()) {
+                    do {
+                        String mac = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_MAC_ADDRESS));
+                        long time = cursor.getLong(cursor.getColumnIndexOrThrow(COLUMN_TIMESTAMP));
+                        float volt = cursor.getFloat(cursor.getColumnIndexOrThrow(COLUMN_VALUE));
+                        list.add(new VoltageEntry(mac, time, volt));
+                    } while (cursor.moveToNext());
+                }
+            } finally {
+                cursor.close();
+            }
         }
-        cursor.close();
         return list;
     }
 
@@ -90,11 +117,12 @@ public class VoltageDbHelper extends SQLiteOpenHelper {
         SQLiteDatabase db = this.getReadableDatabase();
 
         String query = "SELECT " +
+                COLUMN_MAC_ADDRESS + ", " +
                 "((timestamp / " + intervalMs + ") * " + intervalMs + ") AS time_bucket, " +
                 "AVG(" + COLUMN_VALUE + ") AS avg_voltage " +
                 "FROM " + TABLE_VOLTAGE + " " +
                 "WHERE " + COLUMN_TIMESTAMP + " >= ? " +
-                "GROUP BY time_bucket " +
+                "GROUP BY " + COLUMN_MAC_ADDRESS + ", time_bucket " +
                 "ORDER BY time_bucket ASC";
 
         Cursor cursor = db.rawQuery(query, new String[]{String.valueOf(cutoffTimestamp)});
@@ -103,9 +131,10 @@ public class VoltageDbHelper extends SQLiteOpenHelper {
             try {
                 if (cursor.moveToFirst()) {
                     do {
+                        String mac = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_MAC_ADDRESS));
                         long bucketTime = cursor.getLong(cursor.getColumnIndexOrThrow("time_bucket"));
                         float avgVolt = cursor.getFloat(cursor.getColumnIndexOrThrow("avg_voltage"));
-                        list.add(new VoltageEntry(bucketTime, avgVolt));
+                        list.add(new VoltageEntry(mac, bucketTime, avgVolt));
                     } while (cursor.moveToNext());
                 }
             } finally {
@@ -124,14 +153,20 @@ public class VoltageDbHelper extends SQLiteOpenHelper {
                 " ORDER BY " + COLUMN_TIMESTAMP + " ASC";
         Cursor cursor = db.rawQuery(query, new String[]{macAddress, String.valueOf(cutoffTimestamp)});
 
-        if (cursor.moveToFirst()) {
-            do {
-                long time = cursor.getLong(cursor.getColumnIndexOrThrow(COLUMN_TIMESTAMP));
-                float volt = cursor.getFloat(cursor.getColumnIndexOrThrow(COLUMN_VALUE));
-                list.add(new VoltageEntry(time, volt));
-            } while (cursor.moveToNext());
+        if (cursor != null) {
+            try {
+                if (cursor.moveToFirst()) {
+                    do {
+                        String mac = cursor.getString(cursor.getColumnIndexOrThrow(COLUMN_MAC_ADDRESS));
+                        long time = cursor.getLong(cursor.getColumnIndexOrThrow(COLUMN_TIMESTAMP));
+                        float volt = cursor.getFloat(cursor.getColumnIndexOrThrow(COLUMN_VALUE));
+                        list.add(new VoltageEntry(mac, time, volt));
+                    } while (cursor.moveToNext());
+                }
+            } finally {
+                cursor.close();
+            }
         }
-        cursor.close();
         return list;
     }
 

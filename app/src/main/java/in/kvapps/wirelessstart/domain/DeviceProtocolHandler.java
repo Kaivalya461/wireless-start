@@ -17,6 +17,7 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 
 import dagger.hilt.android.qualifiers.ApplicationContext;
+import in.kvapps.wirelessstart.ble.BleManager;
 import in.kvapps.wirelessstart.ble.VehicleEventRepository;
 import in.kvapps.wirelessstart.ble.security.OwnerClaimManager;
 import in.kvapps.wirelessstart.ble.security.TrustedUserProvisionManager;
@@ -26,12 +27,14 @@ import in.kvapps.wirelessstart.enums.BleResponseCommand;
 import in.kvapps.wirelessstart.util.WearSyncUtils;
 
 @Singleton
-public class DeviceProtocolHandler {
+public class DeviceProtocolHandler implements BleManager.BleListener {
     private static final String TAG = "ProtocolHandler";
     private final Context context;
+    private final BleManager bleManager;
     private final PreferenceManager preferenceManager;
     private final OwnerClaimManager ownerClaimManager;
     private final TrustedUserProvisionManager trustedUserProvisionManager;
+    private final VehicleVoltageManager vehicleVoltageManager;
 
     @Nullable
     private ProtocolListener listener;
@@ -45,21 +48,32 @@ public class DeviceProtocolHandler {
 
     @Inject
     public DeviceProtocolHandler(@ApplicationContext Context context,
+                                 BleManager bleManager,
                                  PreferenceManager preferenceManager,
                                  OwnerClaimManager ownerClaimManager,
-                                 TrustedUserProvisionManager trustedUserProvisionManager) {
+                                 TrustedUserProvisionManager trustedUserProvisionManager,
+                                 VehicleVoltageManager vehicleVoltageManager) {
         this.context = context.getApplicationContext();
+        this.bleManager = bleManager;
         this.preferenceManager = preferenceManager;
         this.ownerClaimManager = ownerClaimManager;
         this.trustedUserProvisionManager = trustedUserProvisionManager;
+        this.vehicleVoltageManager = vehicleVoltageManager;
+
+        bleManager.addListener(this);
     }
 
     public void setListener(@NonNull ProtocolListener listener) {
         this.listener = listener;
     }
 
+    @Override
+    public void onDataReceived(@NonNull String macAddress, byte[] rawData) {
+        parseIncomingData(macAddress, rawData);
+    }
+
     // Process incoming raw BLE byte arrays mapped to the specific vehicle MAC address
-    public void parseIncomingData(String macAddress, byte[] data) {
+    public void parseIncomingData(@NonNull String macAddress, byte[] data) {
         if (data == null || data.length == 0) return;
 
         String payloadString = new String(data, StandardCharsets.UTF_8).trim();
@@ -103,6 +117,8 @@ public class DeviceProtocolHandler {
             int lowByte = data[1] & 0xFF;
             int milliVolts = (highByte << 8) | lowByte;
             float finalVoltage = milliVolts / 1000.0f;
+
+            vehicleVoltageManager.handleVoltageReading(macAddress, finalVoltage);
 
             if (listener != null) {
                 listener.onVoltageReady(macAddress, finalVoltage);
